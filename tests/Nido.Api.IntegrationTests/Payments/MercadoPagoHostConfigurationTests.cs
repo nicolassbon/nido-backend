@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Nido.Application.Payments;
+using Nido.Application.Payments.Exceptions;
 
 namespace Nido.Api.IntegrationTests.Payments;
 
@@ -59,19 +60,44 @@ public sealed class MercadoPagoHostConfigurationTests : IClassFixture<NidoTestWe
     }
 
     [Fact]
-    public void Disabled_InProduction_IsRejectedAtHostStartup()
+    public async Task Disabled_InProduction_StartsWithoutCredentialsAndKeepsCheckoutDisabled()
     {
         using var factory = ProductionFactory(new Dictionary<string, string?>
         {
             ["MercadoPago:Mode"] = "Disabled",
             ["MercadoPago:AccessToken"] = "",
-            ["MercadoPago:WebhookSecret"] = ""
+            ["MercadoPago:WebhookSecret"] = "",
+            ["MercadoPago:UnitPrice"] = "0",
+            ["MercadoPago:ApiBaseUrl"] = ""
+        });
+
+        var exception = Record.Exception(() => _ = factory.Services);
+
+        Assert.Null(exception);
+
+        using var scope = factory.Services.CreateScope();
+        var options = scope.ServiceProvider.GetRequiredService<IOptions<MercadoPagoOptions>>().Value;
+        var gateway = scope.ServiceProvider.GetRequiredService<IMercadoPagoGateway>();
+
+        Assert.Equal(MercadoPagoMode.Disabled, options.Mode);
+        await Assert.ThrowsAsync<MercadoPagoDisabledException>(() =>
+            gateway.CreateCheckoutPreferenceAsync(new MercadoPagoCheckoutPreferenceRequest(Guid.NewGuid()), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Unknown")]
+    public void MissingOrUnknownMode_InProduction_IsRejectedAtHostStartup(string? mode)
+    {
+        using var factory = ProductionFactory(new Dictionary<string, string?>
+        {
+            ["MercadoPago:Mode"] = mode
         });
 
         var exception = Record.Exception(() => _ = factory.Services);
 
         Assert.NotNull(exception);
-        Assert.Contains("Mode must be explicitly set to Sandbox or Production", exception.ToString());
+        Assert.Contains("MercadoPago:Mode", exception.ToString());
     }
 
     [Theory]
@@ -90,12 +116,14 @@ public sealed class MercadoPagoHostConfigurationTests : IClassFixture<NidoTestWe
         Assert.Contains("MercadoPago:Mode", exception.ToString());
     }
 
-    [Fact]
-    public void Production_WithCompleteValidConfiguration_Starts()
+    [Theory]
+    [InlineData("Sandbox")]
+    [InlineData("Production")]
+    public void Production_WithCompleteValidConfiguration_Starts(string mode)
     {
         using var factory = ProductionFactory(new Dictionary<string, string?>
         {
-            ["MercadoPago:Mode"] = "Production",
+            ["MercadoPago:Mode"] = mode,
             ["MercadoPago:AccessToken"] = "production-token",
             ["MercadoPago:WebhookSecret"] = "production-webhook-secret",
             ["MercadoPago:UnitPrice"] = "4999.00"
@@ -104,6 +132,42 @@ public sealed class MercadoPagoHostConfigurationTests : IClassFixture<NidoTestWe
         var exception = Record.Exception(() => _ = factory.Services);
 
         Assert.Null(exception);
+    }
+
+    [Theory]
+    [InlineData("Sandbox", "", "secret", "1", "https://api.mercadopago.com", "MercadoPago:AccessToken is required in Production.")]
+    [InlineData("Sandbox", "token", "", "1", "https://api.mercadopago.com", "MercadoPago:WebhookSecret is required in Production.")]
+    [InlineData("Sandbox", "token", "secret", "0", "https://api.mercadopago.com", "MercadoPago:UnitPrice must be greater than zero in Production.")]
+    [InlineData("Sandbox", "token", "secret", "-1", "https://api.mercadopago.com", "MercadoPago:UnitPrice must be greater than zero in Production.")]
+    [InlineData("Sandbox", "token", "secret", "1", "http://api.mercadopago.com", "MercadoPago:ApiBaseUrl must be an absolute HTTPS URL for the approved Mercado Pago API host in Production.")]
+    [InlineData("Sandbox", "token", "secret", "1", "https://api.mercadopago.test", "MercadoPago:ApiBaseUrl must be an absolute HTTPS URL for the approved Mercado Pago API host in Production.")]
+    [InlineData("Production", "", "secret", "1", "https://api.mercadopago.com", "MercadoPago:AccessToken is required in Production.")]
+    [InlineData("Production", "token", "", "1", "https://api.mercadopago.com", "MercadoPago:WebhookSecret is required in Production.")]
+    [InlineData("Production", "token", "secret", "0", "https://api.mercadopago.com", "MercadoPago:UnitPrice must be greater than zero in Production.")]
+    [InlineData("Production", "token", "secret", "-1", "https://api.mercadopago.com", "MercadoPago:UnitPrice must be greater than zero in Production.")]
+    [InlineData("Production", "token", "secret", "1", "http://api.mercadopago.com", "MercadoPago:ApiBaseUrl must be an absolute HTTPS URL for the approved Mercado Pago API host in Production.")]
+    [InlineData("Production", "token", "secret", "1", "https://api.mercadopago.test", "MercadoPago:ApiBaseUrl must be an absolute HTTPS URL for the approved Mercado Pago API host in Production.")]
+    public void EnabledMode_InProduction_WithInvalidConfiguration_IsRejectedAtHostStartup(
+        string mode,
+        string accessToken,
+        string webhookSecret,
+        string unitPrice,
+        string apiBaseUrl,
+        string expectedFailure)
+    {
+        using var factory = ProductionFactory(new Dictionary<string, string?>
+        {
+            ["MercadoPago:Mode"] = mode,
+            ["MercadoPago:AccessToken"] = accessToken,
+            ["MercadoPago:WebhookSecret"] = webhookSecret,
+            ["MercadoPago:UnitPrice"] = unitPrice,
+            ["MercadoPago:ApiBaseUrl"] = apiBaseUrl
+        });
+
+        var exception = Record.Exception(() => _ = factory.Services);
+
+        Assert.NotNull(exception);
+        Assert.Contains(expectedFailure, exception.ToString());
     }
 
     [Theory]
@@ -138,11 +202,9 @@ public sealed class MercadoPagoHostConfigurationTests : IClassFixture<NidoTestWe
 
     private NidoTestWebAppFactory ProductionFactory(IReadOnlyDictionary<string, string?> configuration)
     {
-        var productionConfiguration = new Dictionary<string, string?>(configuration)
-        {
-            ["Frontend:BaseUrl"] = "https://nidoapp.online",
-            ["MercadoPago:ApiBaseUrl"] = "https://api.mercadopago.com"
-        };
+        var productionConfiguration = new Dictionary<string, string?>(configuration);
+        productionConfiguration.TryAdd("Frontend:BaseUrl", "https://nidoapp.online");
+        productionConfiguration.TryAdd("MercadoPago:ApiBaseUrl", "https://api.mercadopago.com");
 
         return _factory.WithEnvironment("Production").WithConfiguration(productionConfiguration);
     }

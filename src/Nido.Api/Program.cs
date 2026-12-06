@@ -35,6 +35,7 @@ using Nido.Api.Controllers;
 using Scalar.AspNetCore;
 using Nido.Application.Tickets;
 using Nido.Application.Payments;
+using Nido.Api.Payments;
 using Nido.Api.Contracts;
 
 
@@ -71,23 +72,9 @@ if (builder.Environment.IsProduction())
             "Frontend:BaseUrl must be an absolute HTTPS URL for nidoapp.online in Production.")
         .ValidateOnStart();
 
+    builder.Services.AddSingleton<IValidateOptions<MercadoPagoOptions>, MercadoPagoProductionOptionsValidator>();
     builder.Services
         .AddOptions<MercadoPagoOptions>()
-        .Validate(
-            options => !string.IsNullOrWhiteSpace(options.AccessToken),
-            "MercadoPago:AccessToken is required in Production.")
-        .Validate(
-            options => !string.IsNullOrWhiteSpace(options.WebhookSecret),
-            "MercadoPago:WebhookSecret is required in Production.")
-        .Validate(
-            MercadoPagoOptions.HasEnabledMode,
-            "MercadoPago:Mode must be explicitly set to Sandbox or Production in Production.")
-        .Validate(
-            options => options.UnitPrice > 0,
-            "MercadoPago:UnitPrice must be greater than zero in Production.")
-        .Validate(
-            MercadoPagoOptions.HasApprovedProductionApiBaseUrl,
-            "MercadoPago:ApiBaseUrl must be an absolute HTTPS URL for the approved Mercado Pago API host in Production.")
         .ValidateOnStart();
 }
 builder.Services.AddCommonSecurityModule();
