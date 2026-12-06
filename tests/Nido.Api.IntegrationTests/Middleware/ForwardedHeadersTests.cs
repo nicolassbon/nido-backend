@@ -1,11 +1,15 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Nido.Api.IntegrationTests.Middleware;
 
+[Collection(EnvironmentVariableCollection.Name)]
 public sealed class ForwardedHeadersTests : IClassFixture<NidoTestWebAppFactory>
 {
     private const string ProxyPeerIp = "100.64.0.10";
@@ -159,6 +163,56 @@ public sealed class ForwardedHeadersTests : IClassFixture<NidoTestWebAppFactory>
 
         var secondRequestDifferentForwardedIp = await PostTelegramWebhookAsync(client, updateId: 92_002L, xForwardedFor: "203.0.113.20");
         Assert.Equal(HttpStatusCode.TooManyRequests, secondRequestDifferentForwardedIp.StatusCode);
+    }
+
+    [Fact]
+    public async Task WhenEnabled_AppliesForwardedHeadersBeforeAuthentication()
+    {
+        ForwardedHeadersInspection? observedDuringAuth = null;
+
+        using var factory = _factory
+            .WithBeforeAppConfiguration(SimulateNonLoopbackProxyPeer)
+            .WithConfiguration(new Dictionary<string, string?>
+            {
+                ["ForwardedHeaders:Enabled"] = "true"
+            })
+            .WithWebHostBuilder(builder =>
+            {
+                builder.ConfigureServices(services =>
+                {
+                    services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+                    {
+                        var existing = options.Events?.OnMessageReceived;
+                        options.Events ??= new JwtBearerEvents();
+                        options.Events.OnMessageReceived = async context =>
+                        {
+                            observedDuringAuth = new ForwardedHeadersInspection(
+                                context.Request.Scheme,
+                                context.Request.IsHttps,
+                                context.HttpContext.Connection.RemoteIpAddress?.ToString());
+
+                            if (existing is not null)
+                            {
+                                await existing(context);
+                            }
+                        };
+                    });
+                });
+            });
+        using var client = factory.CreateClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/hogares");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "not-a-valid-jwt");
+        request.Headers.Add("X-Forwarded-For", "198.51.100.1, 203.0.113.50");
+        request.Headers.Add("X-Forwarded-Proto", "https");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.NotNull(observedDuringAuth);
+        Assert.Equal("https", observedDuringAuth!.Scheme);
+        Assert.True(observedDuringAuth.IsHttps);
+        Assert.Equal("203.0.113.50", observedDuringAuth.RemoteIp);
     }
 
     private NidoTestWebAppFactory CreateInspectionFactory(IReadOnlyDictionary<string, string?>? extraConfiguration)

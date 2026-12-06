@@ -254,6 +254,11 @@ if (!app.Environment.IsProduction())
     await db.Database.MigrateAsync();
 }
 
+if (forwardedHeadersEnabled)
+{
+    app.UseForwardedHeaders();
+}
+
 if (!app.Environment.IsProduction())
 {
     app.MapOpenApi();
@@ -267,11 +272,6 @@ app.MapGet("/health", async (NidoDbContext dbContext, CancellationToken ct) =>
         ? Results.Ok(new { status = "healthy" })
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
-
-if (forwardedHeadersEnabled)
-{
-    app.UseForwardedHeaders();
-}
 
 app.UseStaticFiles();
 app.UseCors("Frontend");

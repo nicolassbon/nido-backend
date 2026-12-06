@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Nido.Application.Payments;
@@ -5,6 +7,7 @@ using Nido.Application.Payments.Exceptions;
 
 namespace Nido.Api.IntegrationTests.Payments;
 
+[Collection(EnvironmentVariableCollection.Name)]
 public sealed class MercadoPagoHostConfigurationTests : IClassFixture<NidoTestWebAppFactory>
 {
     private readonly NidoTestWebAppFactory _factory;
@@ -82,6 +85,84 @@ public sealed class MercadoPagoHostConfigurationTests : IClassFixture<NidoTestWe
         Assert.Equal(MercadoPagoMode.Disabled, options.Mode);
         await Assert.ThrowsAsync<MercadoPagoDisabledException>(() =>
             gateway.CreateCheckoutPreferenceAsync(new MercadoPagoCheckoutPreferenceRequest(Guid.NewGuid()), CancellationToken.None));
+    }
+
+    [Fact]
+    public void MissingMode_InProduction_UsingShippedAppsettings_IsRejectedAtHostStartup()
+    {
+        const string environmentVariable = "MercadoPago__Mode";
+        var originalValue = Environment.GetEnvironmentVariable(environmentVariable);
+        Environment.SetEnvironmentVariable(environmentVariable, null);
+
+        try
+        {
+            using var factory = CreateShippedAppsettingsFactory("Production");
+
+            var exception = Record.Exception(() => _ = factory.Services);
+
+            Assert.NotNull(exception);
+            var message = exception.ToString();
+            Assert.Contains("MercadoPago:Mode must be explicitly set to Disabled, Sandbox, or Production in Production.", message);
+            Assert.Contains("MercadoPago:AccessToken is required in Production.", message);
+            Assert.Contains("MercadoPago:WebhookSecret is required in Production.", message);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(environmentVariable, originalValue);
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitDisabledModeViaEnvironmentVariable_InProduction_UsingShippedAppsettings_StartsWithoutCredentials()
+    {
+        const string environmentVariable = "MercadoPago__Mode";
+        var originalValue = Environment.GetEnvironmentVariable(environmentVariable);
+        Environment.SetEnvironmentVariable(environmentVariable, "Disabled");
+
+        try
+        {
+            using var factory = CreateShippedAppsettingsFactory("Production");
+
+            var exception = Record.Exception(() => _ = factory.Services);
+
+            Assert.Null(exception);
+
+            using var scope = factory.Services.CreateScope();
+            var options = scope.ServiceProvider.GetRequiredService<IOptions<MercadoPagoOptions>>().Value;
+            var gateway = scope.ServiceProvider.GetRequiredService<IMercadoPagoGateway>();
+
+            Assert.Equal(MercadoPagoMode.Disabled, options.Mode);
+            await Assert.ThrowsAsync<MercadoPagoDisabledException>(() =>
+                gateway.CreateCheckoutPreferenceAsync(new MercadoPagoCheckoutPreferenceRequest(Guid.NewGuid()), CancellationToken.None));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(environmentVariable, originalValue);
+        }
+    }
+
+    [Fact]
+    public void MissingMode_InDevelopment_UsingShippedAppsettings_DefaultsToDisabledAndStarts()
+    {
+        const string environmentVariable = "MercadoPago__Mode";
+        var originalValue = Environment.GetEnvironmentVariable(environmentVariable);
+        Environment.SetEnvironmentVariable(environmentVariable, null);
+
+        try
+        {
+            using var factory = CreateShippedAppsettingsFactory("Development");
+
+            var exception = Record.Exception(() => _ = factory.Services);
+
+            Assert.Null(exception);
+
+            var options = factory.Services.GetRequiredService<IOptions<MercadoPagoOptions>>().Value;
+            Assert.Equal(MercadoPagoMode.Disabled, options.Mode);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(environmentVariable, originalValue);
+        }
     }
 
     [Theory]
@@ -198,6 +279,24 @@ public sealed class MercadoPagoHostConfigurationTests : IClassFixture<NidoTestWe
 
         Assert.NotNull(exception);
         Assert.Contains("MercadoPago", exception.ToString());
+    }
+
+    private WebApplicationFactory<Program> CreateShippedAppsettingsFactory(string environment)
+    {
+        var connectionString = _factory.ConnectionString;
+
+        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(environment);
+            builder.UseSetting("hostBuilder:reloadConfigOnChange", "false");
+            builder.UseSetting(WebHostDefaults.StaticWebAssetsKey, string.Empty);
+            builder.UseSetting("ConnectionStrings:DefaultConnection", connectionString);
+            builder.UseSetting("Jwt:Key", "integration-test-jwt-key-minimum-32-bytes-long!!");
+            builder.UseSetting("Jwt:Issuer", "nido-api-tests");
+            builder.UseSetting("Jwt:Audience", "nido-clients-tests");
+            builder.UseSetting("Google:ClientId", "test-google-client-id.apps.googleusercontent.com");
+            builder.UseSetting("Frontend:BaseUrl", "https://nidoapp.online");
+        });
     }
 
     private NidoTestWebAppFactory ProductionFactory(IReadOnlyDictionary<string, string?> configuration)

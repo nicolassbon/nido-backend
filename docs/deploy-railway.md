@@ -39,6 +39,8 @@ The `runtime` image contains both the API (`/app/Nido.Api.dll`, default `ENTRYPO
 | `Cors__AllowedOrigins__0` | `https://nidoapp.online` | Primary frontend origin |
 | `Cors__AllowedOrigins__1` | `https://www.nidoapp.online` | Secondary `www` frontend origin |
 
+> **Warning (`ForwardedHeaders__Enabled`):** Only enable `ForwardedHeaders__Enabled=true` while the API is reachable solely through Railway's public HTTP edge (no Railway TCP proxy, no private-network exposure, and keep Cloudflare set to **DNS only**, not proxied). Because Railway's proxy IPs are not fixed, `KnownProxies`/`KnownIPNetworks` are cleared (`ForwardLimit=1`); any direct path or extra proxy hop would let clients spoof their IP and bypass per-IP rate limiting.
+
 ### Object Storage — Cloudflare R2 (`Spaces__*`)
 
 Set `Spaces__Enabled=true` to store uploaded images in Cloudflare R2. When `Spaces__Enabled=true`, startup validation requires `Bucket`, `Endpoint`, `PublicBaseUrl`, `AccessKey`, and `SecretKey` to be non-empty, and profile image URLs also resolve from `Spaces__PublicBaseUrl`.
@@ -48,7 +50,6 @@ Set `Spaces__Enabled=true` to store uploaded images in Cloudflare R2. When `Spac
 | `Spaces__Enabled` | `true` | Set `false` only if temporarily deferring object storage |
 | `Spaces__Bucket` | `<r2-bucket-name>` | Target R2 bucket |
 | `Spaces__Endpoint` | `https://<account-id>.r2.cloudflarestorage.com` | Cloudflare R2 S3-compatible endpoint |
-| `Spaces__Region` | `auto` | R2 region |
 | `Spaces__AccessKey` | `<r2-access-key-id>` | R2 API token access key ID |
 | `Spaces__SecretKey` | `<r2-secret-access-key>` | R2 API token secret access key |
 | `Spaces__PublicBaseUrl` | `https://<public-r2-domain>` | Public base URL used to serve uploaded assets (custom domain or `r2.dev`) |

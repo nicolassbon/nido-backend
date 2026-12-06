@@ -158,6 +158,8 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
         });
     }
 
+    internal string ConnectionString => _testDatabase.ConnectionString;
+
     public static void ReplaceFileStorageService(IServiceCollection services, IFileStorageService storage)
     {
         services.RemoveAll<IFileStorageService>();

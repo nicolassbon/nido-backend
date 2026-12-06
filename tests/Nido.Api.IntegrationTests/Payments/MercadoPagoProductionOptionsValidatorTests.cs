@@ -48,7 +48,60 @@ public sealed class MercadoPagoProductionOptionsValidatorTests
         });
 
         Assert.True(result.Failed);
-        Assert.Contains("MercadoPago:Mode must be Disabled, Sandbox, or Production.", result.Failures!);
+        Assert.Equal(
+            ["MercadoPago:Mode must be explicitly set to Disabled, Sandbox, or Production in Production."],
+            result.Failures);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData((MercadoPagoMode)999)]
+    public void Validate_WhenModeIsMissingOrInvalidAndOtherSettingsInvalid_ReportsAllFailuresInBaselineOrder(MercadoPagoMode? mode)
+    {
+        var result = _validator.Validate(Options.DefaultName, new MercadoPagoOptions
+        {
+            Mode = mode,
+            AccessToken = "",
+            WebhookSecret = "",
+            UnitPrice = 0m,
+            ApiBaseUrl = "http://api.mercadopago.com"
+        });
+
+        Assert.True(result.Failed);
+        Assert.Equal(
+            [
+                "MercadoPago:AccessToken is required in Production.",
+                "MercadoPago:WebhookSecret is required in Production.",
+                "MercadoPago:Mode must be explicitly set to Disabled, Sandbox, or Production in Production.",
+                "MercadoPago:UnitPrice must be greater than zero in Production.",
+                "MercadoPago:ApiBaseUrl must be an absolute HTTPS URL for the approved Mercado Pago API host in Production."
+            ],
+            result.Failures);
+    }
+
+    [Theory]
+    [InlineData(MercadoPagoMode.Sandbox)]
+    [InlineData(MercadoPagoMode.Production)]
+    public void Validate_WhenEnabledAndAllSettingsInvalid_ReportsExactBaselineMessagesInOrder(MercadoPagoMode mode)
+    {
+        var result = _validator.Validate(Options.DefaultName, new MercadoPagoOptions
+        {
+            Mode = mode,
+            AccessToken = "",
+            WebhookSecret = "",
+            UnitPrice = 0m,
+            ApiBaseUrl = "http://api.mercadopago.com"
+        });
+
+        Assert.True(result.Failed);
+        Assert.Equal(
+            [
+                "MercadoPago:AccessToken is required in Production.",
+                "MercadoPago:WebhookSecret is required in Production.",
+                "MercadoPago:UnitPrice must be greater than zero in Production.",
+                "MercadoPago:ApiBaseUrl must be an absolute HTTPS URL for the approved Mercado Pago API host in Production."
+            ],
+            result.Failures);
     }
 
     [Theory]

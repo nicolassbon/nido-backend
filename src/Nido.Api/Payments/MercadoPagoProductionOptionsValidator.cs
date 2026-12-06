@@ -14,11 +14,6 @@ public sealed class MercadoPagoProductionOptionsValidator : IValidateOptions<Mer
 
         ArgumentNullException.ThrowIfNull(options);
 
-        if (!MercadoPagoOptions.HasValidMode(options))
-        {
-            return ValidateOptionsResult.Fail("MercadoPago:Mode must be Disabled, Sandbox, or Production.");
-        }
-
         if (options.Mode == MercadoPagoMode.Disabled)
         {
             return ValidateOptionsResult.Success;
@@ -34,6 +29,11 @@ public sealed class MercadoPagoProductionOptionsValidator : IValidateOptions<Mer
         if (string.IsNullOrWhiteSpace(options.WebhookSecret))
         {
             failures.Add("MercadoPago:WebhookSecret is required in Production.");
+        }
+
+        if (!MercadoPagoOptions.HasValidMode(options))
+        {
+            failures.Add("MercadoPago:Mode must be explicitly set to Disabled, Sandbox, or Production in Production.");
         }
 
         if (options.UnitPrice <= 0)
