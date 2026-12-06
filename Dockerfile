@@ -33,5 +33,6 @@ ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 WORKDIR /app
 COPY --from=build /app/api .
+COPY --from=build /app/migrator ./migrator
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "Nido.Api.dll"]

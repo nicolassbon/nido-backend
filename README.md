@@ -233,3 +233,7 @@ curl http://localhost:8080/hello
 - Health/integration endpoint: `GET http://localhost:8080/hello`
 
 In the frontend local environment config, point the API base URL to `http://localhost:8080`.
+
+## Deployment
+
+- [Railway deployment guide](docs/deploy-railway.md) — API (`runtime` Dockerfile target with bundled migrator pre-deploy), PostgreSQL, Cloudflare R2 storage, Serverless sleep, usage limits, and `api.nidoapp.online` DNS setup.
