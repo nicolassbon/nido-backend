@@ -141,8 +141,13 @@ public static class DependencyInjection
             var config = new AmazonS3Config
             {
                 ServiceURL = options.Endpoint,
-                ForcePathStyle = false
+                ForcePathStyle = options.ForcePathStyle
             };
+
+            if (!string.IsNullOrWhiteSpace(options.AuthenticationRegion))
+            {
+                config.AuthenticationRegion = options.AuthenticationRegion.Trim();
+            }
 
             return new AmazonS3Client(new BasicAWSCredentials(options.AccessKey, options.SecretKey), config);
         });

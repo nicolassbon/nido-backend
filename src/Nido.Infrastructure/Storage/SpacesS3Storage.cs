@@ -58,15 +58,28 @@ public sealed class SpacesS3Storage : IFileStorageService
     }
 
     internal static PutObjectRequest CreatePutObjectRequest(SpacesOptions options, Stream stream, string key, string contentType)
-        => new()
+    {
+        var request = new PutObjectRequest
         {
             BucketName = options.Bucket,
             Key = key,
             InputStream = stream,
             ContentType = contentType,
-            CannedACL = S3CannedACL.PublicRead,
             Headers = { ContentLength = stream.Length }
         };
+
+        if (options.UsePublicReadAcl)
+        {
+            request.CannedACL = S3CannedACL.PublicRead;
+        }
+
+        if (options.DisablePayloadSigning)
+        {
+            request.DisablePayloadSigning = true;
+        }
+
+        return request;
+    }
 
     internal static string BuildPublicUrl(string publicBaseUrl, string key)
         => $"{publicBaseUrl.TrimEnd('/')}/{key}";

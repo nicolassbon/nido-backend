@@ -12,6 +12,10 @@ public sealed class SpacesOptions
     public string SecretKey { get; init; } = string.Empty;
     public long MaxUploadBytes { get; init; } = 5 * 1024 * 1024;
     public bool Enabled { get; init; }
+    public bool ForcePathStyle { get; init; }
+    public string AuthenticationRegion { get; init; } = string.Empty;
+    public bool DisablePayloadSigning { get; init; }
+    public bool UsePublicReadAcl { get; init; } = true;
 
     public bool HasUploadConfiguration()
         => !string.IsNullOrWhiteSpace(Bucket)
