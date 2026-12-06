@@ -228,8 +228,9 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
     {
         using var client = _factory.CreateClient();
         var user = await AuthenticateAsync(client, "payments-subscription");
-        var trialEndsAt = new DateTime(2026, 7, 16, 12, 0, 0, DateTimeKind.Utc);
-        var subscriptionEndsAt = new DateTime(2026, 8, 15, 12, 0, 0, DateTimeKind.Utc);
+        var now = UtcNowTruncatedToSeconds();
+        var trialEndsAt = now.AddDays(6);
+        var subscriptionEndsAt = now.AddDays(36);
         await MakePremiumAsync(user.HogarId, trialEndsAt, subscriptionEndsAt);
 
         var response = await client.GetAsync("/api/payments/subscription");
@@ -484,7 +485,7 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
             user.HogarId,
             "approved",
             null,
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+            UtcNowTruncatedToSeconds());
         const string payload = "{\"id\":\"event-contract\",\"type\":\"payment\",\"data\":{\"id\":\"payment-contract\"}}";
 
         using var firstRequest = BuildWebhookRequest(
@@ -638,7 +639,7 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
             user.HogarId,
             "approved",
             "subscription-signed",
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+            UtcNowTruncatedToSeconds());
         using var request = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-signed",
             "payment-signed",
@@ -664,12 +665,13 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
         using var client = factory.CreateClient();
         var user = await AuthenticateAsync(client, "payments-stale-cancellation");
 
+        var approvedAt = UtcNowTruncatedToSeconds();
         gateway.PaymentDetails = new MercadoPagoPaymentDetails(
             "payment-new",
             user.HogarId,
             "approved",
             "subscription-new",
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+            approvedAt);
         using var approval = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-new",
             "payment-new",
@@ -683,7 +685,7 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
             "cancelled",
             "subscription-old",
             null,
-            new DateTime(2026, 7, 10, 11, 0, 0, DateTimeKind.Utc));
+            approvedAt.AddHours(-1));
         using var cancellation = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-old",
             "payment-old",
@@ -711,9 +713,10 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
         using var client = factory.CreateClient();
         var user = await AuthenticateAsync(client, "payments-mismatched-later-cancellation");
 
+        var approvedAt = UtcNowTruncatedToSeconds().AddHours(-1);
         gateway.PaymentDetails = new MercadoPagoPaymentDetails(
             "payment-newer", user.HogarId, "approved", null,
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+            approvedAt);
         using var approval = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-newer", "payment-newer", "request-newer",
             BuildWebhookPayload("event-newer", "payment-newer"));
@@ -721,7 +724,7 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
 
         gateway.PaymentDetails = new MercadoPagoPaymentDetails(
             "payment-old", user.HogarId, "cancelled", null, null,
-            new DateTime(2026, 7, 10, 13, 0, 0, DateTimeKind.Utc));
+            approvedAt.AddHours(1));
         using var cancellation = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-old", "payment-old", "request-old-later",
             BuildWebhookPayload("event-old-later", "payment-old"));
@@ -749,16 +752,17 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
         const string paymentId = "payment-legacy-feed-transitions";
         const string payload = "{\"resource\":\"payment-legacy-feed-transitions\",\"topic\":\"payment\"}";
 
+        var approvedAt = UtcNowTruncatedToSeconds().AddHours(-1);
         gateway.PaymentDetails = new MercadoPagoPaymentDetails(
             paymentId, user.HogarId, "approved", null,
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+            approvedAt);
         using var approval = BuildWebhookRequest(
             $"/api/webhooks/mercadopago?data.id={paymentId}", paymentId, "request-legacy-feed-approval", payload);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(approval)).StatusCode);
 
         gateway.PaymentDetails = new MercadoPagoPaymentDetails(
             paymentId, user.HogarId, "cancelled", null, null,
-            new DateTime(2026, 7, 10, 13, 0, 0, DateTimeKind.Utc));
+            approvedAt.AddHours(1));
         using var cancellation = BuildWebhookRequest(
             $"/api/webhooks/mercadopago?data.id={paymentId}", paymentId, "request-legacy-feed-cancellation", payload);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(cancellation)).StatusCode);
@@ -785,12 +789,13 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
         using var client = factory.CreateClient();
         var user = await AuthenticateAsync(client, "payments-same-subscription-stale-cancellation");
 
+        var approvedAt = UtcNowTruncatedToSeconds();
         gateway.PaymentDetails = new MercadoPagoPaymentDetails(
             "payment-current",
             user.HogarId,
             "approved",
             "subscription-shared",
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+            approvedAt);
         using var approval = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-current",
             "payment-current",
@@ -804,7 +809,7 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
             "cancelled",
             "subscription-shared",
             null,
-            new DateTime(2026, 7, 10, 11, 0, 0, DateTimeKind.Utc));
+            approvedAt.AddHours(-1));
         using var cancellation = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-old",
             "payment-old",
@@ -832,12 +837,13 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
         using var client = factory.CreateClient();
         var user = await AuthenticateAsync(client, "payments-current-cancellation");
 
+        var approvedAt = UtcNowTruncatedToSeconds().AddHours(-1);
         gateway.PaymentDetails = new MercadoPagoPaymentDetails(
             "payment-current-cancellation",
             user.HogarId,
             "approved",
             "subscription-current-cancellation",
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+            approvedAt);
         using var approval = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-current-cancellation",
             "payment-current-cancellation",
@@ -852,7 +858,7 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
             "cancelled",
             "subscription-current-cancellation",
             null,
-            new DateTime(2026, 7, 10, 13, 0, 0, DateTimeKind.Utc));
+            approvedAt.AddHours(1));
         using var cancellation = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-current-cancellation",
             "payment-current-cancellation",
@@ -885,7 +891,7 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
             user.HogarId,
             "approved",
             "subscription-concurrent-duplicate",
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+            UtcNowTruncatedToSeconds());
         const string payload = "{\"id\":\"event-concurrent-duplicate\",\"type\":\"payment\",\"data\":{\"id\":\"payment-concurrent-duplicate\"}}";
 
         using var firstClient = factory.CreateClient();
@@ -916,9 +922,10 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
         using var client = factory.CreateClient();
         var user = await AuthenticateAsync(client, "payments-stale-approval");
 
+        var staleApprovedAt = UtcNowTruncatedToSeconds().AddHours(-1);
         gateway.PaymentDetails = new MercadoPagoPaymentDetails(
             "payment-cancelled", user.HogarId, "cancelled", "subscription-1", null,
-            new DateTime(2026, 7, 10, 13, 0, 0, DateTimeKind.Utc));
+            staleApprovedAt.AddHours(1));
         using var cancellation = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-cancelled", "payment-cancelled", "request-cancelled",
             BuildWebhookPayload("event-cancelled", "payment-cancelled"));
@@ -926,8 +933,8 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
 
         gateway.PaymentDetails = new MercadoPagoPaymentDetails(
             "payment-stale", user.HogarId, "approved", "subscription-1",
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc),
-            new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+            staleApprovedAt,
+            staleApprovedAt);
         using var approval = BuildWebhookRequest(
             "/api/webhooks/mercadopago?data.id=payment-stale", "payment-stale", "request-stale",
             BuildWebhookPayload("event-stale", "payment-stale"));
@@ -951,10 +958,11 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
         });
         using var client = factory.CreateClient();
         var user = await AuthenticateAsync(client, "payments-concurrent-transitions");
+        var approvedAt = UtcNowTruncatedToSeconds().AddHours(-1);
         gateway.PaymentDetailsById = new Dictionary<string, MercadoPagoPaymentDetails>
         {
-            ["payment-approved"] = new("payment-current", user.HogarId, "approved", "subscription-1", new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc), new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc)),
-            ["payment-cancelled"] = new("payment-current", user.HogarId, "cancelled", "subscription-1", null, new DateTime(2026, 7, 10, 13, 0, 0, DateTimeKind.Utc))
+            ["payment-approved"] = new("payment-current", user.HogarId, "approved", "subscription-1", approvedAt, approvedAt),
+            ["payment-cancelled"] = new("payment-current", user.HogarId, "cancelled", "subscription-1", null, approvedAt.AddHours(1))
         };
 
         async Task<HttpResponseMessage> SendAsync(string paymentId, string eventId)
@@ -992,6 +1000,12 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
 
         Assert.Equal("payment-1", PaymentsWebhookController.ResolveSignatureManifestDataId(dataIdOnly));
         Assert.Equal("payment-2", PaymentsWebhookController.ResolveSignatureManifestDataId(idOnly));
+    }
+
+    private static DateTime UtcNowTruncatedToSeconds()
+    {
+        var now = DateTime.UtcNow;
+        return new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second, DateTimeKind.Utc);
     }
 
     private async Task<RegisterBody> AuthenticateAsync(HttpClient client, string prefix)
@@ -1115,16 +1129,17 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
                 throw PaymentLookupException;
             }
 
+            var defaultApprovedAt = UtcNowTruncatedToSeconds();
             var payment = PaymentDetailsById?.GetValueOrDefault(paymentId) ?? PaymentDetails ?? new MercadoPagoPaymentDetails(
                 paymentId,
                 Guid.NewGuid(),
                 "approved",
                 null,
-                new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc),
-                new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc));
+                defaultApprovedAt,
+                defaultApprovedAt);
             return payment.ProviderTransitionAt.HasValue
                 ? payment
-                : payment with { ProviderTransitionAt = payment.DateApproved ?? new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc) };
+                : payment with { ProviderTransitionAt = payment.DateApproved ?? defaultApprovedAt };
         }
     }
 

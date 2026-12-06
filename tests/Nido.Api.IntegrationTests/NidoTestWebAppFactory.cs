@@ -64,6 +64,7 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment(_environment);
         builder.UseSetting("hostBuilder:reloadConfigOnChange", "false");
+        builder.UseSetting(WebHostDefaults.StaticWebAssetsKey, string.Empty);
         builder.UseSetting("ConnectionStrings:DefaultConnection", _testDatabase.ConnectionString);
 
         builder.UseSetting("Jwt:Key", "integration-test-jwt-key-minimum-32-bytes-long!!");
