@@ -19,6 +19,7 @@ namespace Nido.Api.IntegrationTests;
 public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
 {
     private readonly Action<IServiceCollection>? _configureStorage;
+    private readonly Action<IApplicationBuilder>? _configureBeforeApp;
     private readonly Action<IApplicationBuilder>? _configureAfterApp;
     private readonly IReadOnlyDictionary<string, string?>? _extraConfiguration;
     private readonly string _environment;
@@ -29,6 +30,7 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
     public NidoTestWebAppFactory()
         : this(
             configureStorage: null,
+            configureBeforeApp: null,
             configureAfterApp: null,
             extraConfiguration: null,
             environment: "Testing",
@@ -40,6 +42,7 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
 
     private NidoTestWebAppFactory(
         Action<IServiceCollection>? configureStorage,
+        Action<IApplicationBuilder>? configureBeforeApp,
         Action<IApplicationBuilder>? configureAfterApp,
         IReadOnlyDictionary<string, string?>? extraConfiguration,
         string environment,
@@ -48,6 +51,7 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
         bool ownsTestDatabase)
     {
         _configureStorage = configureStorage;
+        _configureBeforeApp = configureBeforeApp;
         _configureAfterApp = configureAfterApp;
         _extraConfiguration = extraConfiguration;
         _environment = environment;
@@ -142,6 +146,11 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
 
             _configureStorage?.Invoke(services);
 
+            if (_configureBeforeApp is not null)
+            {
+                services.AddTransient<IStartupFilter>(_ => new BeforeAppStartupFilter(_configureBeforeApp));
+            }
+
             if (_configureAfterApp is not null)
             {
                 services.AddTransient<IStartupFilter>(_ => new AfterAppStartupFilter(_configureAfterApp));
@@ -157,10 +166,13 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
 
 
     public NidoTestWebAppFactory WithStorageOverride(Action<IServiceCollection> configureStorage)
-        => new(configureStorage, _configureAfterApp, _extraConfiguration, _environment, _logCapture, _testDatabase, ownsTestDatabase: false);
+        => new(configureStorage, _configureBeforeApp, _configureAfterApp, _extraConfiguration, _environment, _logCapture, _testDatabase, ownsTestDatabase: false);
+
+    public NidoTestWebAppFactory WithBeforeAppConfiguration(Action<IApplicationBuilder> configureBeforeApp)
+        => new(_configureStorage, configureBeforeApp, _configureAfterApp, _extraConfiguration, _environment, _logCapture, _testDatabase, ownsTestDatabase: false);
 
     public NidoTestWebAppFactory WithAfterAppConfiguration(Action<IApplicationBuilder> configureAfterApp)
-        => new(_configureStorage, configureAfterApp, _extraConfiguration, _environment, _logCapture, _testDatabase, ownsTestDatabase: false);
+        => new(_configureStorage, _configureBeforeApp, configureAfterApp, _extraConfiguration, _environment, _logCapture, _testDatabase, ownsTestDatabase: false);
 
     public NidoTestWebAppFactory WithConfiguration(IReadOnlyDictionary<string, string?> configuration)
     {
@@ -172,6 +184,7 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
 
         return new NidoTestWebAppFactory(
             configureStorage: _configureStorage,
+            configureBeforeApp: _configureBeforeApp,
             configureAfterApp: _configureAfterApp,
             extraConfiguration: merged,
             environment: _environment,
@@ -196,6 +209,7 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
 
         return new NidoTestWebAppFactory(
             configureStorage: _configureStorage,
+            configureBeforeApp: _configureBeforeApp,
             configureAfterApp: _configureAfterApp,
             extraConfiguration: merged,
             environment: _environment,
@@ -205,10 +219,10 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
     }
 
     public NidoTestWebAppFactory WithLogCapture(TestLogCapture capture)
-        => new(_configureStorage, _configureAfterApp, _extraConfiguration, _environment, capture, _testDatabase, ownsTestDatabase: false);
+        => new(_configureStorage, _configureBeforeApp, _configureAfterApp, _extraConfiguration, _environment, capture, _testDatabase, ownsTestDatabase: false);
 
     public NidoTestWebAppFactory WithEnvironment(string environment)
-        => new(_configureStorage, _configureAfterApp, _extraConfiguration, environment, _logCapture, _testDatabase, ownsTestDatabase: false);
+        => new(_configureStorage, _configureBeforeApp, _configureAfterApp, _extraConfiguration, environment, _logCapture, _testDatabase, ownsTestDatabase: false);
 
     protected override void Dispose(bool disposing)
     {
@@ -228,6 +242,25 @@ public sealed class NidoTestWebAppFactory : WebApplicationFactory<Program>
             .CreateDatabaseAsync(tag)
             .GetAwaiter()
             .GetResult();
+
+    private sealed class BeforeAppStartupFilter : IStartupFilter
+    {
+        private readonly Action<IApplicationBuilder> _configure;
+
+        public BeforeAppStartupFilter(Action<IApplicationBuilder> configure)
+        {
+            _configure = configure;
+        }
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+        {
+            return app =>
+            {
+                _configure(app);
+                next(app);
+            };
+        }
+    }
 
     private sealed class AfterAppStartupFilter : IStartupFilter
     {

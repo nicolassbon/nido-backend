@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -200,6 +201,20 @@ builder.Services.Configure<CookiePolicyOptions>(options =>
     options.Secure = builder.Environment.IsProduction() ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
 });
 
+var forwardedHeadersEnabled = builder.Configuration.GetValue<bool>("ForwardedHeaders:Enabled");
+if (forwardedHeadersEnabled)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+        // Railway's TLS proxy IPs are not fixed, so known networks/proxies must be cleared;
+        // ForwardLimit = 1 restricts trust to the single proxy-appended hop.
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+}
+
 builder.Services.AddHttpClient("NidoIa", client =>
 {
     var baseUrl = builder.Configuration["Ia:BaseUrl"] ?? "http://localhost:5000";
@@ -252,6 +267,11 @@ app.MapGet("/health", async (NidoDbContext dbContext, CancellationToken ct) =>
         ? Results.Ok(new { status = "healthy" })
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
+
+if (forwardedHeadersEnabled)
+{
+    app.UseForwardedHeaders();
+}
 
 app.UseStaticFiles();
 app.UseCors("Frontend");
