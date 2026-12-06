@@ -8,13 +8,37 @@ using Nido.Application.Payments.Exceptions;
 namespace Nido.Api.IntegrationTests.Payments;
 
 [Collection(EnvironmentVariableCollection.Name)]
-public sealed class MercadoPagoHostConfigurationTests : IClassFixture<NidoTestWebAppFactory>
+public sealed class MercadoPagoHostConfigurationTests : IClassFixture<NidoTestWebAppFactory>, IDisposable
 {
+    private const string MercadoPagoEnvironmentPrefix = "MercadoPago__";
+
     private readonly NidoTestWebAppFactory _factory;
+    private readonly Dictionary<string, string> _ambientMercadoPagoVariables;
 
     public MercadoPagoHostConfigurationTests(NidoTestWebAppFactory factory)
     {
         _factory = factory;
+
+        // These tests assert the shipped appsettings; ambient MercadoPago__* values from the shell
+        // (or a loaded .env) would override them, so clear them per test and restore them afterwards.
+        _ambientMercadoPagoVariables = Environment.GetEnvironmentVariables()
+            .Cast<System.Collections.DictionaryEntry>()
+            .Select(entry => (Key: (string)entry.Key, Value: (string?)entry.Value))
+            .Where(entry => entry.Key.StartsWith(MercadoPagoEnvironmentPrefix, StringComparison.OrdinalIgnoreCase) && entry.Value is not null)
+            .ToDictionary(entry => entry.Key, entry => entry.Value!);
+
+        foreach (var name in _ambientMercadoPagoVariables.Keys)
+        {
+            Environment.SetEnvironmentVariable(name, null);
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var (name, value) in _ambientMercadoPagoVariables)
+        {
+            Environment.SetEnvironmentVariable(name, value);
+        }
     }
 
     [Fact]
