@@ -91,7 +91,7 @@ public sealed class EntitlementServiceTests
     [Fact]
     public async Task GetAsync_ReturnsEntitlementFromRepository()
     {
-        var expectedTrial = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+        var expectedTrial = DateTime.UtcNow.AddDays(30);
         var repository = new FakeEntitlementRepository(
             HouseholdPlan.Premium,
             SubscriptionStatus.Active,
