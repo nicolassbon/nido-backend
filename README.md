@@ -236,4 +236,5 @@ In the frontend local environment config, point the API base URL to `http://loca
 
 ## Deployment
 
-- [Railway deployment guide](docs/deploy-railway.md) — API (`runtime` Dockerfile target with bundled migrator pre-deploy), PostgreSQL, Cloudflare R2 storage, Serverless sleep, usage limits, and `api.nidoapp.online` DNS setup.
+- [Free deployment guide (current)](docs/deploy-render.md) — API on Render Free (`runtime` Dockerfile target), Neon Free Postgres and Object Storage, manual migrator run, free-tier limits, and upgrade path.
+- [Railway deployment guide (paid alternative)](docs/deploy-railway.md) — API (`runtime` Dockerfile target with bundled migrator pre-deploy), PostgreSQL, Cloudflare R2 storage, Serverless sleep, usage limits, and `api.nidoapp.online` DNS setup.
