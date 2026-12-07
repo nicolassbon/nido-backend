@@ -57,8 +57,12 @@ public sealed class AlacenaEndpointTests : IClassFixture<NidoTestWebAppFactory>
         var arroz = categorias!.Single(c => c.Nombre == "Arroz");
         Assert.NotNull(arroz.Icono);
         Assert.StartsWith("https://", arroz.Icono, StringComparison.Ordinal);
-        Assert.EndsWith("categorias/arroz.jpg", arroz.Icono, StringComparison.Ordinal);
+        Assert.EndsWith("categorias/arroz.svg", arroz.Icono, StringComparison.Ordinal);
         Assert.Equal("arroz.svg", arroz.IconoSvg);
+
+        // No SVG artwork exists for these two: no image key, so clients never request a missing file.
+        Assert.Null(categorias.Single(c => c.Nombre == "Farmacia").Icono);
+        Assert.Null(categorias.Single(c => c.Nombre == "Galletas").Icono);
     }
 
     [Fact]
