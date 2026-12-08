@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Nido.Application.Auth;
 using Nido.Application.Auth.Exceptions;
@@ -43,10 +44,36 @@ public sealed class RegisterUserHandler
 
     public async Task<RegisterUserResult> Handle(RegisterUserCommand command, CancellationToken cancellationToken)
     {
+        var totalStart = Stopwatch.GetTimestamp();
+        var timings = new RegisterTimings();
+
+        var result = await HandleAsync(command, timings, cancellationToken);
+
+        // Timings only: never log email, password, tokens or names here.
+        _logger.LogInformation(
+            "Register timing: Outcome={Outcome} EmailLookupMs={EmailLookupMs} PasswordHashMs={PasswordHashMs} PhotoMs={PhotoMs} UserCreateMs={UserCreateMs} TokenMs={TokenMs} TotalMs={TotalMs}",
+            result.IsSilentSuccess ? "Duplicate" : "Created",
+            timings.EmailLookupMs,
+            timings.PasswordHashMs,
+            timings.PhotoMs,
+            timings.UserCreateMs,
+            timings.TokenMs,
+            ElapsedMs(totalStart));
+
+        return result;
+    }
+
+    private async Task<RegisterUserResult> HandleAsync(
+        RegisterUserCommand command,
+        RegisterTimings timings,
+        CancellationToken cancellationToken)
+    {
         ValidateCommand(command);
 
         var normalizedEmail = EmailNormalizer.Normalize(command.Email);
+        var start = Stopwatch.GetTimestamp();
         var existingUser = await _repository.FindByEmailAsync(normalizedEmail, cancellationToken);
+        timings.EmailLookupMs = ElapsedMs(start);
 
         if (existingUser is not null)
         {
@@ -55,12 +82,19 @@ public sealed class RegisterUserHandler
         }
 
         var usuarioId = Guid.NewGuid();
+        start = Stopwatch.GetTimestamp();
         var registration = BuildNewRegistrationData(command, normalizedEmail, usuarioId);
-        var fotoStorageKey = await UploadProfileImageIfPresentAsync(command.Foto, usuarioId, cancellationToken);
+        timings.PasswordHashMs = ElapsedMs(start);
 
+        start = Stopwatch.GetTimestamp();
+        var fotoStorageKey = await UploadProfileImageIfPresentAsync(command.Foto, usuarioId, cancellationToken);
+        timings.PhotoMs = ElapsedMs(start);
+
+        start = Stopwatch.GetTimestamp();
         try
         {
             await PersistNewUserAsync(registration, fotoStorageKey, cancellationToken);
+            timings.UserCreateMs = ElapsedMs(start);
         }
         catch (EmailAlreadyExistsException)
         {
@@ -74,6 +108,7 @@ public sealed class RegisterUserHandler
             throw;
         }
 
+        start = Stopwatch.GetTimestamp();
         var (accessToken, refreshToken) = await AuthTokenHelper.CreateAndPersistRefreshTokenAsync(
             _jwtTokenService,
             _repository,
@@ -83,6 +118,7 @@ public sealed class RegisterUserHandler
             command.Nombre,
             new HouseholdEntitlement(HouseholdPlan.Free, SubscriptionStatus.None, null),
             cancellationToken);
+        timings.TokenMs = ElapsedMs(start);
 
         return RegisterUserResult.Created(registration.UsuarioId, registration.HogarId, accessToken, refreshToken);
     }
@@ -194,6 +230,18 @@ public sealed class RegisterUserHandler
                 hogarId,
                 uploadedStorageKey);
         }
+    }
+
+    private static long ElapsedMs(long startTimestamp)
+        => (long)Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
+
+    private sealed class RegisterTimings
+    {
+        public long EmailLookupMs { get; set; }
+        public long PasswordHashMs { get; set; }
+        public long PhotoMs { get; set; }
+        public long UserCreateMs { get; set; }
+        public long TokenMs { get; set; }
     }
 
     private sealed record NewUserRegistrationData(

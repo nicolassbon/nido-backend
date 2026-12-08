@@ -9,6 +9,7 @@ using Nido.Application.Common.Notifications;
 using Nido.Application.Common.ProfileImages;
 using Nido.Application.Common.Storage;
 using Nido.Application.Payments;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Nido.Application.Tests.Auth;
@@ -160,6 +161,99 @@ public sealed class RegisterUserHandlerTests
 
         Assert.Equal("persistence failed", exception.Message);
         Assert.Equal(1, storage.DeleteCalls);
+    }
+
+    private static readonly string[] TimingFields =
+        ["EmailLookupMs", "PasswordHashMs", "PhotoMs", "UserCreateMs", "TokenMs", "TotalMs"];
+
+    [Fact]
+    public async Task Handle_Created_LogsOneTimingEntryWithNonNegativeStepsAndNoPersonalData()
+    {
+        var logger = new CapturingLogger<RegisterUserHandler>();
+        var handler = new RegisterUserHandler(new FakeAuthRepository(), new FakeHasher(), new FakeJwt(), new FakeProfileImageProcessor(), new FakeFileStorageService(), new StorageKeyFactory(), new FakeEmailService(), logger);
+
+        var result = await handler.Handle(new RegisterUserCommand("Nicolas Secreto", "nico@mail.com", "Password1", "M", null, true), CancellationToken.None);
+
+        Assert.Equal("token", result.AccessToken);
+        var entry = Assert.Single(logger.Entries, e => e.Level == LogLevel.Information);
+        Assert.StartsWith("Nido.", typeof(RegisterUserHandler).FullName, StringComparison.Ordinal);
+        AssertTimingFields(entry);
+        Assert.Equal("Created", entry.Fields["Outcome"]);
+        Assert.Equal(0L, entry.Fields["PhotoMs"]);
+        AssertNoPersonalData(entry, "nico@mail.com", "Nicolas", "Secreto", "Password1", "hash:refresh");
+    }
+
+    [Fact]
+    public async Task Handle_CreatedWithPhoto_LogsOneTimingEntry()
+    {
+        var logger = new CapturingLogger<RegisterUserHandler>();
+        var handler = new RegisterUserHandler(new FakeAuthRepository(), new FakeHasher(), new FakeJwt(), new FakeProfileImageProcessor(), new FakeFileStorageService(), new StorageKeyFactory(), new FakeEmailService(), logger);
+        var foto = new RegistrationProfileImageUpload("avatar.png", "image/png", [1, 2, 3, 4]);
+
+        await handler.Handle(new RegisterUserCommand("Nico", "foto@mail.com", "Password1", "M", foto, true), CancellationToken.None);
+
+        var entry = Assert.Single(logger.Entries, e => e.Level == LogLevel.Information);
+        AssertTimingFields(entry);
+        Assert.Equal("Created", entry.Fields["Outcome"]);
+    }
+
+    [Fact]
+    public async Task Handle_DuplicateEmail_LogsOneTimingEntryAndKeepsSilentSuccess()
+    {
+        var logger = new CapturingLogger<RegisterUserHandler>();
+        var repo = new FakeAuthRepository
+        {
+            ExistingUser = new User(Guid.NewGuid(), "Test", "nico@mail.com", "hashed:Old", null, null)
+        };
+        var emailService = new FakeEmailService();
+        var handler = new RegisterUserHandler(repo, new FakeHasher(), new FakeJwt(), new FakeProfileImageProcessor(), new FakeFileStorageService(), new StorageKeyFactory(), emailService, logger);
+
+        var result = await handler.Handle(new RegisterUserCommand("Nico", "nico@mail.com", "Password1", "M", null, true), CancellationToken.None);
+
+        Assert.True(result.IsSilentSuccess);
+        Assert.Equal(0, repo.CreateCalls);
+        Assert.Null(repo.StoredRefreshTokenHash);
+        Assert.Equal("nico@mail.com", emailService.LastDuplicateSignupNoticeEmail);
+        var entry = Assert.Single(logger.Entries, e => e.Level == LogLevel.Information);
+        AssertTimingFields(entry);
+        Assert.Equal("Duplicate", entry.Fields["Outcome"]);
+        AssertNoPersonalData(entry, "nico@mail.com", "Password1");
+    }
+
+    private static void AssertTimingFields(CapturedLog entry)
+    {
+        foreach (var field in TimingFields)
+        {
+            var value = Assert.IsType<long>(entry.Fields[field]);
+            Assert.True(value >= 0, $"{field} must be non-negative");
+        }
+    }
+
+    private static void AssertNoPersonalData(CapturedLog entry, params string[] forbidden)
+    {
+        var text = entry.Message + " " + string.Join(" ", entry.Fields.Select(f => $"{f.Key}={f.Value}"));
+        foreach (var value in forbidden)
+        {
+            Assert.DoesNotContain(value, text, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private sealed record CapturedLog(LogLevel Level, string Message, Dictionary<string, object?> Fields);
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<CapturedLog> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var fields = (state as IEnumerable<KeyValuePair<string, object?>>)?
+                .ToDictionary(p => p.Key, p => p.Value) ?? [];
+            Entries.Add(new CapturedLog(logLevel, formatter(state, exception), fields));
+        }
     }
 
     private sealed class FakeAuthRepository : IAuthRepository
