@@ -15,6 +15,19 @@ public sealed class GetRecetasHandler
     }
 }
 
+public sealed class GetRecetasListHandler
+{
+    private readonly IRecetaRepository _repository;
+
+    public GetRecetasListHandler(IRecetaRepository repository)
+    {
+        _repository = repository;
+    }
+
+    public Task<IReadOnlyList<RecetaListItemResult>> Handle(Guid hogarId, Guid usuarioId, CancellationToken ct)
+        => _repository.GetListAsync(hogarId, usuarioId, ct);
+}
+
 public sealed class GetRecetasGuardadasHandler
 {
     private readonly IRecetaRepository _repository;

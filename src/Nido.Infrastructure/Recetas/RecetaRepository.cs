@@ -78,6 +78,37 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
                 guardadas.Contains(receta.Id))).ToList();
     }
 
+    public async Task<IReadOnlyList<RecetaListItemResult>> GetListAsync(Guid hogarId, Guid usuarioId, CancellationToken ct)
+    {
+        var recetas = await _db.Recetas
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(receta => receta.IngredientesReceta)
+                .ThenInclude(ingrediente => ingrediente.Producto)
+            .Include(receta => receta.InfoNutricionalReceta)
+            .Include(receta => receta.RecetaElectrodomesticos)
+            .OrderBy(receta => receta.Nombre)
+            .ToListAsync(ct);
+
+        var hoy = DateOnly.FromDateTime(DateTime.UtcNow);
+        var diasAlerta = await GetDiasAlertaAsync(usuarioId, ct);
+        var productosEnStock = await GetProductosEnStockAsync(hogarId, ct);
+        var productosPorVencer = await GetProductosPorVencerAsync(hogarId, hoy, diasAlerta, ct);
+        var vecesCocinadas = await GetVecesCocinadadasAsync(hogarId, ct);
+        var resumenes = await _resenaRepository.GetResumenesAsync(recetas.Select(r => r.Id), hogarId, ct);
+        var guardadas = await GetRecetasGuardadasIdsAsync(hogarId, ct);
+
+        return recetas.Select(receta =>
+            ToListItemResult(
+                receta,
+                productosEnStock,
+                productosPorVencer,
+                hoy,
+                vecesCocinadas.GetValueOrDefault(receta.Id, 0),
+                resumenes.GetValueOrDefault(receta.Id, new ResenaResumen(0m, 0)),
+                guardadas.Contains(receta.Id))).ToList();
+    }
+
     public async Task<IReadOnlyList<RecetaResult>> GetSavedAsync(Guid hogarId, Guid usuarioId, CancellationToken ct)
     {
         var savedIds = await GetRecetasGuardadasIdsAsync(hogarId, ct);
@@ -395,6 +426,56 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
                     paso.Id,
                     paso.Orden,
                     paso.Descripcion))
+                .ToList(),
+            receta.RecetaElectrodomesticos
+                .OrderBy(electrodomestico => electrodomestico.TipoRequerido)
+                .Select(electrodomestico => new RecetaElectrodomesticoResult(
+                    electrodomestico.Id,
+                    electrodomestico.TipoRequerido))
+                .ToList(),
+            vecesCocinada,
+            resumen.Promedio,
+            resumen.Total,
+            urgencia.TieneProductosPorVencer,
+            urgencia.FechaVencimientoMasProxima?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            urgencia.DiasHastaVencimiento,
+            urgencia.ProductosPorVencer.Select(producto => new RecetaProductoPorVencerResult(
+                producto.ProductoId,
+                producto.Nombre,
+                producto.FechaVencimiento.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                producto.FechaVencimiento.DayNumber - hoy.DayNumber)).ToList(),
+            guardada);
+    }
+
+    private RecetaListItemResult ToListItemResult(
+        Receta receta,
+        IReadOnlySet<Guid> productosEnStock,
+        IReadOnlyList<Nido.Infrastructure.Persistence.Entities.StockHogar> productosPorVencer,
+        DateOnly hoy,
+        int vecesCocinada,
+        ResenaResumen resumen,
+        bool guardada)
+    {
+        var nutricion = receta.InfoNutricionalReceta.FirstOrDefault();
+        var urgencia = CalculateUrgencia(receta, productosPorVencer, hoy);
+
+        return new RecetaListItemResult(
+            receta.Id,
+            receta.Nombre,
+            receta.TiempoCoccionMin,
+            receta.Dificultad,
+            _assetUrlResolver.Resolve(receta.ImagenUrl),
+            nutricion?.Calorias,
+            nutricion?.Proteinas,
+            nutricion?.Carbohidratos,
+            nutricion?.Grasas,
+            receta.IngredientesReceta
+                .OrderBy(ingrediente => ingrediente.NombreIngrediente)
+                .Select(ingrediente => new RecetaListIngredienteResult(
+                    ingrediente.NombreIngrediente,
+                    ingrediente.Producto != null ? ingrediente.Producto.Nombre : null,
+                    ingrediente.ProductoId.HasValue && productosEnStock.Contains(ingrediente.ProductoId.Value),
+                    DetectAlergenos(ingrediente)))
                 .ToList(),
             receta.RecetaElectrodomesticos
                 .OrderBy(electrodomestico => electrodomestico.TipoRequerido)

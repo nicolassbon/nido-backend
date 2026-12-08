@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Nido.Api.IntegrationTests.Auth;
 using Nido.Infrastructure.Persistence;
 using Nido.Infrastructure.Persistence.Entities;
+using Nido.Tests.Shared;
 
 namespace Nido.Api.IntegrationTests.Recetas;
 
@@ -1725,6 +1727,315 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         Assert.Equal(1, await verifyDb.RecetasCocinadas.CountAsync(rc => rc.RecetaId == recetaId && rc.HogarId == auth.HogarId));
     }
 
+    private sealed record RecetaCompletaSeed(Guid RecetaId, Guid IngredienteLecheId, Guid ProductoLecheId, DateOnly Vencimiento);
+
+    private static async Task<RecetaCompletaSeed> SeedRecetaCompletaAsync(
+        WebApplicationFactory<Program> factory,
+        HttpClient client,
+        RegisterBody auth,
+        string nombre)
+    {
+        var recetaId = Guid.NewGuid();
+        var lecheId = Guid.NewGuid();
+        var ingredienteLecheId = Guid.NewGuid();
+        var vencimiento = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(2);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NidoDbContext>();
+            var usuario = await db.Usuarios.SingleAsync(u => u.Id == auth.UsuarioId);
+            usuario.AlertaVencimientoDias = 3;
+
+            db.Productos.Add(new Producto
+            {
+                Id = lecheId,
+                Nombre = "Leche entera",
+                CantidadCompraEstandar = 1m,
+                UnidadCompraEstandar = "lt"
+            });
+            db.Recetas.Add(new Receta
+            {
+                Id = recetaId,
+                Nombre = nombre,
+                Descripcion = "Descripcion larga de prueba",
+                Dificultad = "Media",
+                Porciones = 4,
+                TiempoCoccionMin = 35,
+                FuenteId = "fuente-prueba-1",
+            });
+            db.InfoNutricionalReceta.Add(new InfoNutricionalRecetum
+            {
+                Id = Guid.NewGuid(),
+                RecetaId = recetaId,
+                Calorias = 250m,
+                Proteinas = 12.5m,
+                Carbohidratos = 30m,
+                Grasas = 8m
+            });
+            db.IngredientesReceta.AddRange(
+                new IngredientesRecetum { Id = ingredienteLecheId, RecetaId = recetaId, ProductoId = lecheId, NombreIngrediente = "Leche", Cantidad = 1m, Unidad = "lt" },
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaId, ProductoId = null, NombreIngrediente = "Sal fina", Cantidad = 1m, Unidad = "pizca" });
+            db.PasosReceta.AddRange(
+                new PasoReceta { Id = Guid.NewGuid(), RecetaId = recetaId, Orden = 1, Descripcion = "Hervir la leche" },
+                new PasoReceta { Id = Guid.NewGuid(), RecetaId = recetaId, Orden = 2, Descripcion = "Servir" });
+            db.RecetaElectrodomesticos.Add(new RecetaElectrodomestico
+            {
+                Id = Guid.NewGuid(),
+                RecetaId = recetaId,
+                TipoRequerido = "horno"
+            });
+            db.StockHogars.Add(new StockHogar
+            {
+                Id = Guid.NewGuid(),
+                HogarId = auth.HogarId,
+                ProductoId = lecheId,
+                CargadoPor = auth.UsuarioId,
+                UpdatedBy = auth.UsuarioId,
+                CantidadActual = 1m,
+                UnidadMedida = "lt",
+                FechaVencimiento = vencimiento,
+                Ubicacion = "Heladera",
+                EstaAbierto = false,
+                PorcentajeConsumido = 0m
+            });
+            db.RecetasCocinadas.AddRange(
+                new RecetasCocinada { Id = Guid.NewGuid(), RecetaId = recetaId, HogarId = auth.HogarId, CocinadoPor = auth.UsuarioId, Fecha = DateTime.UtcNow },
+                new RecetasCocinada { Id = Guid.NewGuid(), RecetaId = recetaId, HogarId = auth.HogarId, CocinadoPor = auth.UsuarioId, Fecha = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        var guardar = await client.PostAsync($"/api/recetas/{recetaId}/guardar", null);
+        Assert.Equal(HttpStatusCode.NoContent, guardar.StatusCode);
+        var resena = await client.PutAsJsonAsync($"/api/recetas/{recetaId}/resenas", new { Puntuacion = 4, Comentario = "Rica" });
+        Assert.Equal(HttpStatusCode.OK, resena.StatusCode);
+
+        return new RecetaCompletaSeed(recetaId, ingredienteLecheId, lecheId, vencimiento);
+    }
+
+    private static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        return doc.RootElement.Clone();
+    }
+
+    private static JsonElement FindById(JsonElement lista, Guid id)
+        => lista.EnumerateArray().Single(item => item.GetProperty("id").GetGuid() == id);
+
+    [Fact]
+    public async Task GetAll_ListaNoIncluyeCamposPesados()
+    {
+        var auth = await AuthenticateAsync();
+        var seed = await SeedRecetaCompletaAsync(_factory, _client, auth, "Flan liviano A");
+
+        var lista = await ReadJsonAsync(await _client.GetAsync("/api/recetas"));
+
+        var receta = FindById(lista, seed.RecetaId);
+        foreach (var campo in new[] { "pasos", "descripcion", "porciones", "fuenteId" })
+            Assert.False(receta.TryGetProperty(campo, out _), $"La lista no debe incluir '{campo}'");
+
+        var ingredientes = receta.GetProperty("ingredientes").EnumerateArray().ToList();
+        Assert.Equal(2, ingredientes.Count);
+        foreach (var ingrediente in ingredientes)
+        {
+            foreach (var campo in new[]
+                     {
+                         "id", "productoId", "cantidad", "unidad", "cantidadCompraEstandar",
+                         "unidadCompraEstandar", "cantidadListaCompras", "unidadListaCompras"
+                     })
+                Assert.False(ingrediente.TryGetProperty(campo, out _), $"El ingrediente de la lista no debe incluir '{campo}'");
+        }
+    }
+
+    [Fact]
+    public async Task GetAll_ListaConservaLosCamposQueUsaElFrontend()
+    {
+        var auth = await AuthenticateAsync();
+        var seed = await SeedRecetaCompletaAsync(_factory, _client, auth, "Flan liviano B");
+
+        var lista = await ReadJsonAsync(await _client.GetAsync("/api/recetas"));
+        var receta = FindById(lista, seed.RecetaId);
+
+        Assert.Equal("Flan liviano B", receta.GetProperty("nombre").GetString());
+        Assert.Equal(JsonValueKind.Null, receta.GetProperty("imagenUrl").ValueKind);
+        Assert.Equal(4.0m, receta.GetProperty("calificacionPromedio").GetDecimal());
+        Assert.Equal(1, receta.GetProperty("calificacionTotal").GetInt32());
+        Assert.Equal("Media", receta.GetProperty("dificultad").GetString());
+        Assert.Equal(35, receta.GetProperty("tiempoCoccionMin").GetInt32());
+        Assert.Equal(250m, receta.GetProperty("calorias").GetDecimal());
+        Assert.Equal(12.5m, receta.GetProperty("proteinas").GetDecimal());
+        Assert.Equal(30m, receta.GetProperty("carbohidratos").GetDecimal());
+        Assert.Equal(8m, receta.GetProperty("grasas").GetDecimal());
+        Assert.Equal(2, receta.GetProperty("vecesCocinada").GetInt32());
+        Assert.True(receta.GetProperty("guardada").GetBoolean());
+        Assert.True(receta.GetProperty("tieneProductosPorVencer").GetBoolean());
+        Assert.Equal(seed.Vencimiento.ToString("yyyy-MM-dd"), receta.GetProperty("fechaVencimientoMasProxima").GetString());
+        Assert.Equal(2, receta.GetProperty("diasHastaVencimiento").GetInt32());
+
+        var porVencer = Assert.Single(receta.GetProperty("productosPorVencer").EnumerateArray());
+        Assert.Equal(seed.ProductoLecheId, porVencer.GetProperty("productoId").GetGuid());
+        Assert.Equal("Leche entera", porVencer.GetProperty("nombre").GetString());
+        Assert.Equal(seed.Vencimiento.ToString("yyyy-MM-dd"), porVencer.GetProperty("fechaVencimiento").GetString());
+        Assert.Equal(2, porVencer.GetProperty("diasHastaVencimiento").GetInt32());
+
+        var electrodomestico = Assert.Single(receta.GetProperty("electrodomesticos").EnumerateArray());
+        Assert.Equal("horno", electrodomestico.GetProperty("tipoRequerido").GetString());
+        Assert.NotEqual(Guid.Empty, electrodomestico.GetProperty("id").GetGuid());
+
+        var ingredientes = receta.GetProperty("ingredientes").EnumerateArray().ToList();
+        var leche = ingredientes.Single(i => i.GetProperty("nombre").GetString() == "Leche");
+        Assert.Equal("Leche entera", leche.GetProperty("productoNombre").GetString());
+        Assert.True(leche.GetProperty("enStock").GetBoolean());
+        Assert.Equal(["Lactosa"], leche.GetProperty("alergenos").EnumerateArray().Select(a => a.GetString()!).ToArray());
+        var sal = ingredientes.Single(i => i.GetProperty("nombre").GetString() == "Sal fina");
+        Assert.Equal(JsonValueKind.Null, sal.GetProperty("productoNombre").ValueKind);
+        Assert.False(sal.GetProperty("enStock").GetBoolean());
+        Assert.Empty(sal.GetProperty("alergenos").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task GetAll_ListaMantieneElOrdenPorNombre()
+    {
+        await AuthenticateAsync();
+        var sufijo = Guid.NewGuid().ToString("N");
+        var idB = await SeedRecetaAsync($"Orden-B-{sufijo}");
+        var idA = await SeedRecetaAsync($"Orden-A-{sufijo}");
+
+        var lista = await ReadJsonAsync(await _client.GetAsync("/api/recetas"));
+
+        var ids = lista.EnumerateArray().Select(item => item.GetProperty("id").GetGuid()).ToList();
+        Assert.True(ids.IndexOf(idA) < ids.IndexOf(idB));
+    }
+
+    [Fact]
+    public async Task GetAll_ListaTieneExactamenteLasClavesDelContratoLiviano()
+    {
+        var auth = await AuthenticateAsync();
+        var seed = await SeedRecetaCompletaAsync(_factory, _client, auth, "Flan liviano C");
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NidoDbContext>();
+            var receta = await db.Recetas.SingleAsync(r => r.Id == seed.RecetaId);
+            receta.ImagenUrl = "recetas/flan-c.webp";
+            await db.SaveChangesAsync();
+        }
+
+        var lista = await ReadJsonAsync(await _client.GetAsync("/api/recetas"));
+        var item = FindById(lista, seed.RecetaId);
+
+        Assert.Equal(
+            new[]
+            {
+                "id", "nombre", "tiempoCoccionMin", "dificultad", "imagenUrl", "calorias", "proteinas",
+                "carbohidratos", "grasas", "ingredientes", "electrodomesticos", "vecesCocinada",
+                "calificacionPromedio", "calificacionTotal", "tieneProductosPorVencer",
+                "fechaVencimientoMasProxima", "diasHastaVencimiento", "productosPorVencer", "guardada"
+            }.Order(StringComparer.Ordinal).ToArray(),
+            item.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray());
+
+        foreach (var ingrediente in item.GetProperty("ingredientes").EnumerateArray())
+        {
+            Assert.Equal(
+                new[] { "alergenos", "enStock", "nombre", "productoNombre" },
+                ingrediente.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray());
+        }
+
+        var detalle = await ReadJsonAsync(await _client.GetAsync($"/api/recetas/{seed.RecetaId}"));
+        var imagenLista = item.GetProperty("imagenUrl").GetString();
+        Assert.NotNull(imagenLista);
+        Assert.EndsWith("recetas/flan-c.webp", imagenLista);
+        Assert.Equal(detalle.GetProperty("imagenUrl").GetString(), imagenLista);
+    }
+
+    [Fact]
+    public async Task GetAll_NoConsultaPasosNiCompraEstandarYUsaConsultasSeparadas()
+    {
+        var logCapture = new TestLogCapture();
+        using var factory = _factory.WithLogCapture(logCapture);
+        using var client = factory.CreateClient();
+        var auth = await AuthenticateAsync(client);
+        await SeedRecetaCompletaAsync(factory, client, auth, "Flan liviano D");
+        logCapture.Clear();
+
+        var response = await client.GetAsync("/api/recetas");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var sql = logCapture.EntriesForCategory("Microsoft.EntityFrameworkCore.Database.Command")
+            .Select(entry => entry.Message)
+            .ToList();
+        Assert.NotEmpty(sql);
+        Assert.DoesNotContain(sql, s => s.Contains("pasos_receta", StringComparison.OrdinalIgnoreCase));
+        // Include(Producto) still selects the column, so assert the dedicated purchase-standard scan is gone.
+        Assert.DoesNotContain(sql, s => s.Contains("cantidad_compra_estandar IS NOT NULL", StringComparison.OrdinalIgnoreCase));
+
+        var conIngredientes = sql.Where(s => s.Contains("ingredientes_receta", StringComparison.OrdinalIgnoreCase)
+                                           && s.Contains("FROM", StringComparison.OrdinalIgnoreCase)).ToList();
+        var conElectrodomesticos = sql.Where(s => s.Contains("receta_electrodomestico", StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.NotEmpty(conIngredientes);
+        Assert.NotEmpty(conElectrodomesticos);
+        Assert.DoesNotContain(conIngredientes, s => conElectrodomesticos.Contains(s));
+    }
+
+    private static void AssertRecetaCompletaConservaDetalle(JsonElement receta, RecetaCompletaSeed seed)
+    {
+        Assert.Equal("Descripcion larga de prueba", receta.GetProperty("descripcion").GetString());
+        Assert.Equal(4, receta.GetProperty("porciones").GetInt32());
+        Assert.Equal("fuente-prueba-1", receta.GetProperty("fuenteId").GetString());
+        var pasos = receta.GetProperty("pasos").EnumerateArray().ToList();
+        Assert.Equal(["Hervir la leche", "Servir"], pasos.Select(p => p.GetProperty("descripcion").GetString()!).ToArray());
+        Assert.Equal([1, 2], pasos.Select(p => p.GetProperty("orden").GetInt32()).ToArray());
+
+        var leche = receta.GetProperty("ingredientes").EnumerateArray()
+            .Single(i => i.GetProperty("id").GetGuid() == seed.IngredienteLecheId);
+        Assert.Equal(seed.ProductoLecheId, leche.GetProperty("productoId").GetGuid());
+        Assert.Equal(1m, leche.GetProperty("cantidad").GetDecimal());
+        Assert.Equal("lt", leche.GetProperty("unidad").GetString());
+        Assert.Equal(1m, leche.GetProperty("cantidadCompraEstandar").GetDecimal());
+        Assert.Equal("lt", leche.GetProperty("unidadCompraEstandar").GetString());
+        Assert.Equal(1m, leche.GetProperty("cantidadListaCompras").GetDecimal());
+        Assert.Equal("lt", leche.GetProperty("unidadListaCompras").GetString());
+        Assert.True(leche.GetProperty("enStock").GetBoolean());
+
+        Assert.Equal(2, receta.GetProperty("vecesCocinada").GetInt32());
+        Assert.True(receta.GetProperty("guardada").GetBoolean());
+    }
+
+    [Fact]
+    public async Task GetById_SigueDevolviendoPasosDescripcionYCantidades()
+    {
+        var auth = await AuthenticateAsync();
+        var seed = await SeedRecetaCompletaAsync(_factory, _client, auth, "Flan detalle");
+
+        var receta = await ReadJsonAsync(await _client.GetAsync($"/api/recetas/{seed.RecetaId}"));
+
+        AssertRecetaCompletaConservaDetalle(receta, seed);
+    }
+
+    [Fact]
+    public async Task GetGuardadas_SigueDevolviendoPasosDescripcionYCantidades()
+    {
+        var auth = await AuthenticateAsync();
+        var seed = await SeedRecetaCompletaAsync(_factory, _client, auth, "Flan guardado");
+
+        var lista = await ReadJsonAsync(await _client.GetAsync("/api/recetas/guardadas"));
+
+        AssertRecetaCompletaConservaDetalle(FindById(lista, seed.RecetaId), seed);
+    }
+
+    [Fact]
+    public async Task RecomendarPorIa_SigueDevolviendoPasosDescripcionYCantidades()
+    {
+        using var factory = WithIaClient(_ => JsonResponse("""{"recetas":[{"nombre":"Flan por IA"}]}"""));
+        using var client = factory.CreateClient();
+        var auth = await AuthenticateAsync(client);
+        await MakePremiumAsync(factory, auth.HogarId);
+        var seed = await SeedRecetaCompletaAsync(factory, client, auth, "Flan por IA");
+
+        var lista = await ReadJsonAsync(await client.GetAsync("/api/recetas/ia/recomendar?busqueda=flan"));
+
+        AssertRecetaCompletaConservaDetalle(FindById(lista, seed.RecetaId), seed);
+    }
+
     private static WebApplicationFactory<Program> WithIaClient(Func<HttpRequestMessage, HttpResponseMessage> responseFactory) =>
         new NidoTestWebAppFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
@@ -1757,7 +2068,7 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
     private sealed record RecetaDetalleBody(Guid Id, List<IngredienteDetalleBody> Ingredientes, int VecesCocinada);
     private sealed record RecetaDetalleCompraBody(Guid Id, List<IngredienteDetalleCompraBody> Ingredientes, int VecesCocinada);
     private sealed record RecetaConIngredientesBody(Guid Id, string Nombre, List<IngredienteBody> Ingredientes);
-    private sealed record IngredienteBody(Guid Id, List<string> Alergenos);
+    private sealed record IngredienteBody(List<string> Alergenos);
     private sealed record IngredienteDetalleBody(Guid Id, bool EnStock, List<string> Alergenos);
     private sealed record IngredienteDetalleCompraBody(
         Guid Id,

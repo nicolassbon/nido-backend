@@ -44,6 +44,9 @@ public sealed class RecetasGuardadasHandlersTests
         public Task<IReadOnlyList<RecetaResult>> GetAllAsync(Guid hogarId, Guid usuarioId, CancellationToken ct)
             => Task.FromResult<IReadOnlyList<RecetaResult>>(Array.Empty<RecetaResult>());
 
+        public Task<IReadOnlyList<RecetaListItemResult>> GetListAsync(Guid hogarId, Guid usuarioId, CancellationToken ct)
+            => throw new NotImplementedException();
+
         public Task<IReadOnlyList<RecetaResult>> GetSavedAsync(Guid hogarId, Guid usuarioId, CancellationToken ct)
             => Task.FromResult(Saved);
 

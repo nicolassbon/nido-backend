@@ -641,6 +641,9 @@ public sealed class FinanzasHandlersTests
         public Task<IReadOnlyList<RecetaResult>> GetAllAsync(Guid hogarId, Guid usuarioId, CancellationToken ct) =>
             Task.FromResult(Recetas);
 
+        public Task<IReadOnlyList<RecetaListItemResult>> GetListAsync(Guid hogarId, Guid usuarioId, CancellationToken ct)
+            => throw new NotImplementedException();
+
         public Task<RecetaResult?> GetByIdAsync(Guid id, Guid hogarId, Guid usuarioId, CancellationToken ct) =>
             Task.FromResult<RecetaResult?>(null);
 

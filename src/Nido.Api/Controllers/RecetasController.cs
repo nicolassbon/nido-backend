@@ -16,6 +16,7 @@ namespace Nido.Api.Controllers;
 public sealed class RecetasController : ControllerBase
 {
     private readonly GetRecetasHandler           _getRecetasHandler;
+    private readonly GetRecetasListHandler       _getRecetasListHandler;
     private readonly GetRecetasGuardadasHandler  _getRecetasGuardadasHandler;
     private readonly GetRecetaByIdHandler        _getRecetaByIdHandler;
     private readonly SaveRecetaHandler           _saveRecetaHandler;
@@ -31,6 +32,7 @@ public sealed class RecetasController : ControllerBase
 
     public RecetasController(
         GetRecetasHandler getRecetasHandler,
+        GetRecetasListHandler getRecetasListHandler,
         GetRecetasGuardadasHandler getRecetasGuardadasHandler,
         GetRecetaByIdHandler getRecetaByIdHandler,
         SaveRecetaHandler saveRecetaHandler,
@@ -45,6 +47,7 @@ public sealed class RecetasController : ControllerBase
         IHttpClientFactory httpClientFactory)
     {
         _getRecetasHandler    = getRecetasHandler;
+        _getRecetasListHandler = getRecetasListHandler;
         _getRecetasGuardadasHandler = getRecetasGuardadasHandler;
         _getRecetaByIdHandler = getRecetaByIdHandler;
         _saveRecetaHandler    = saveRecetaHandler;
@@ -73,8 +76,8 @@ public sealed class RecetasController : ControllerBase
         [FromServices] ICurrentUserContext currentUser,
         CancellationToken ct)
     {
-        var result = await _getRecetasHandler.Handle(currentUser.HogarId, currentUser.UsuarioId, ct);
-        return Ok(result.Select(ToResponse));
+        var result = await _getRecetasListHandler.Handle(currentUser.HogarId, currentUser.UsuarioId, ct);
+        return Ok(result.Select(ToListItemResponse));
     }
 
     [HttpPost("ia/asistente")]
@@ -350,6 +353,40 @@ public sealed class RecetasController : ControllerBase
     private static ResenaResponse ToResenaResponse(ResenaItem item) =>
         new(item.Id, item.RecetaId, item.UsuarioId, item.UsuarioNombre, item.UsuarioFotoUrl,
             item.Puntuacion, item.Comentario, item.CreatedAt, item.UpdatedAt);
+
+    private static RecetaListItemResponse ToListItemResponse(RecetaListItemResult receta)
+    {
+        return new RecetaListItemResponse(
+            receta.Id,
+            receta.Nombre,
+            receta.TiempoCoccionMin,
+            receta.Dificultad,
+            receta.ImagenUrl,
+            receta.Calorias,
+            receta.Proteinas,
+            receta.Carbohidratos,
+            receta.Grasas,
+            receta.Ingredientes.Select(ingrediente => new RecetaListIngredienteResponse(
+                ingrediente.Nombre,
+                ingrediente.ProductoNombre,
+                ingrediente.EnStock,
+                ingrediente.Alergenos)).ToList(),
+            receta.Electrodomesticos.Select(electrodomestico => new RecetaElectrodomesticoResponse(
+                electrodomestico.Id,
+                electrodomestico.TipoRequerido)).ToList(),
+            receta.VecesCocinada,
+            receta.CalificacionPromedio,
+            receta.CalificacionTotal,
+            receta.TieneProductosPorVencer,
+            receta.FechaVencimientoMasProxima,
+            receta.DiasHastaVencimiento,
+            receta.ProductosPorVencer.Select(producto => new RecetaProductoPorVencerResponse(
+                producto.ProductoId,
+                producto.Nombre,
+                producto.FechaVencimiento,
+                producto.DiasHastaVencimiento)).ToList(),
+            receta.Guardada);
+    }
 
     private static RecetaResponse ToResponse(RecetaResult receta)
     {
