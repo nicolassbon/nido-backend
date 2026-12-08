@@ -22,6 +22,7 @@ public sealed class PlanificadorRepository : IPlanificadorRepository
         Guid hogarId, DateOnly fechaInicio, CancellationToken ct)
     {
         var semana = await _db.PlanificadorSemanas
+            .AsSplitQuery()
             .Include(s => s.Items)
                 .ThenInclude(i => i.Receta)
             .Include(s => s.Items)

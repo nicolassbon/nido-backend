@@ -49,6 +49,7 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
     {
         var recetas = await _db.Recetas
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(receta => receta.IngredientesReceta)
                 .ThenInclude(ingrediente => ingrediente.Producto)
             .Include(receta => receta.InfoNutricionalReceta)
@@ -126,6 +127,7 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
         var receta = await _db.Recetas
             .AsNoTracking()
             .Where(r => r.Id == id)
+            .AsSplitQuery()
             .Include(receta => receta.IngredientesReceta)
                 .ThenInclude(ingrediente => ingrediente.Producto)
             .Include(receta => receta.InfoNutricionalReceta)

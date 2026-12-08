@@ -1853,7 +1853,9 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         var auth = await AuthenticateAsync();
         var seed = await SeedRecetaCompletaAsync(_factory, _client, auth, "Flan liviano B");
 
+        var hoyAntes = DateOnly.FromDateTime(DateTime.UtcNow);
         var lista = await ReadJsonAsync(await _client.GetAsync("/api/recetas"));
+        var hoyDespues = DateOnly.FromDateTime(DateTime.UtcNow);
         var receta = FindById(lista, seed.RecetaId);
 
         Assert.Equal("Flan liviano B", receta.GetProperty("nombre").GetString());
@@ -1870,13 +1872,13 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         Assert.True(receta.GetProperty("guardada").GetBoolean());
         Assert.True(receta.GetProperty("tieneProductosPorVencer").GetBoolean());
         Assert.Equal(seed.Vencimiento.ToString("yyyy-MM-dd"), receta.GetProperty("fechaVencimientoMasProxima").GetString());
-        Assert.Equal(2, receta.GetProperty("diasHastaVencimiento").GetInt32());
+        AssertDiasHastaVencimiento(seed.Vencimiento, hoyAntes, hoyDespues, receta.GetProperty("diasHastaVencimiento").GetInt32());
 
         var porVencer = Assert.Single(receta.GetProperty("productosPorVencer").EnumerateArray());
         Assert.Equal(seed.ProductoLecheId, porVencer.GetProperty("productoId").GetGuid());
         Assert.Equal("Leche entera", porVencer.GetProperty("nombre").GetString());
         Assert.Equal(seed.Vencimiento.ToString("yyyy-MM-dd"), porVencer.GetProperty("fechaVencimiento").GetString());
-        Assert.Equal(2, porVencer.GetProperty("diasHastaVencimiento").GetInt32());
+        AssertDiasHastaVencimiento(seed.Vencimiento, hoyAntes, hoyDespues, porVencer.GetProperty("diasHastaVencimiento").GetInt32());
 
         var electrodomestico = Assert.Single(receta.GetProperty("electrodomesticos").EnumerateArray());
         Assert.Equal("horno", electrodomestico.GetProperty("tipoRequerido").GetString());
@@ -1974,6 +1976,94 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         Assert.NotEmpty(conIngredientes);
         Assert.NotEmpty(conElectrodomesticos);
         Assert.DoesNotContain(conIngredientes, s => conElectrodomesticos.Contains(s));
+    }
+
+    // The server reads the UTC date once per request; if midnight UTC passes mid-test either side is valid.
+    private static void AssertDiasHastaVencimiento(DateOnly vencimiento, DateOnly hoyAntes, DateOnly hoyDespues, int actual)
+        => Assert.Contains(actual, new[] { vencimiento.DayNumber - hoyAntes.DayNumber, vencimiento.DayNumber - hoyDespues.DayNumber });
+
+    [Fact]
+    public async Task GetAll_OrdenDeIngredientesYElectrodomesticosCoincideConElDetalle()
+    {
+        var auth = await AuthenticateAsync();
+        var seed = await SeedRecetaCompletaAsync(_factory, _client, auth, "Flan orden");
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NidoDbContext>();
+            db.IngredientesReceta.Add(new IngredientesRecetum
+            {
+                Id = Guid.NewGuid(), RecetaId = seed.RecetaId, ProductoId = null,
+                NombreIngrediente = "Azucar", Cantidad = 2m, Unidad = "g"
+            });
+            db.RecetaElectrodomesticos.Add(new RecetaElectrodomestico
+            {
+                Id = Guid.NewGuid(), RecetaId = seed.RecetaId, TipoRequerido = "airfryer"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var lista = await ReadJsonAsync(await _client.GetAsync("/api/recetas"));
+        var detalle = await ReadJsonAsync(await _client.GetAsync($"/api/recetas/{seed.RecetaId}"));
+        var item = FindById(lista, seed.RecetaId);
+
+        var ingredientesLista = item.GetProperty("ingredientes").EnumerateArray().Select(i => i.GetProperty("nombre").GetString()!).ToArray();
+        var ingredientesDetalle = detalle.GetProperty("ingredientes").EnumerateArray().Select(i => i.GetProperty("nombre").GetString()!).ToArray();
+        Assert.Equal(["Azucar", "Leche", "Sal fina"], ingredientesDetalle);
+        Assert.Equal(ingredientesDetalle, ingredientesLista);
+
+        var electroLista = item.GetProperty("electrodomesticos").EnumerateArray().Select(e => e.GetProperty("tipoRequerido").GetString()!).ToArray();
+        var electroDetalle = detalle.GetProperty("electrodomesticos").EnumerateArray().Select(e => e.GetProperty("tipoRequerido").GetString()!).ToArray();
+        Assert.Equal(["airfryer", "horno"], electroDetalle);
+        Assert.Equal(electroDetalle, electroLista);
+    }
+
+    [Theory]
+    [InlineData("detalle")]
+    [InlineData("guardadas")]
+    public async Task RutasQueSiguenEscaneandoCompraEstandar_EmitenElFiltroCantidadCompraEstandar(string ruta)
+    {
+        var logCapture = new TestLogCapture();
+        using var factory = _factory.WithLogCapture(logCapture);
+        using var client = factory.CreateClient();
+        var auth = await AuthenticateAsync(client);
+        var seed = await SeedRecetaCompletaAsync(factory, client, auth, $"Flan control {ruta}");
+        logCapture.Clear();
+
+        var url = ruta == "detalle" ? $"/api/recetas/{seed.RecetaId}" : "/api/recetas/guardadas";
+        var response = await client.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var sql = logCapture.EntriesForCategory("Microsoft.EntityFrameworkCore.Database.Command")
+            .Select(entry => entry.Message)
+            .ToList();
+        Assert.Contains(sql, s => s.Contains("cantidad_compra_estandar IS NOT NULL", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("lista")]
+    [InlineData("detalle")]
+    [InlineData("guardadas")]
+    public async Task ConsultasDeRecetas_NoAdviertenDeMultiplesIncludesDeColeccionSinSplit(string ruta)
+    {
+        var logCapture = new TestLogCapture();
+        using var factory = _factory.WithLogCapture(logCapture);
+        using var client = factory.CreateClient();
+        var auth = await AuthenticateAsync(client);
+        var seed = await SeedRecetaCompletaAsync(factory, client, auth, $"Flan split {ruta}");
+        logCapture.Clear();
+
+        var url = ruta switch
+        {
+            "lista" => "/api/recetas",
+            "detalle" => $"/api/recetas/{seed.RecetaId}",
+            _ => "/api/recetas/guardadas",
+        };
+        var response = await client.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain(
+            logCapture.Entries,
+            entry => entry.Message.Contains("QuerySplittingBehavior", StringComparison.Ordinal));
     }
 
     private static void AssertRecetaCompletaConservaDetalle(JsonElement receta, RecetaCompletaSeed seed)

@@ -24,6 +24,7 @@ public sealed class AlacenaRepository : IAlacenaRepository
         var items = await _db.StockHogars
             .AsNoTracking()
             .Where(stock => stock.HogarId == hogarId)
+            .AsSplitQuery()
             .Include(stock => stock.Producto)
             .ThenInclude(producto => producto.Categoria)
             .Include(stock => stock.Producto)
@@ -41,6 +42,7 @@ public sealed class AlacenaRepository : IAlacenaRepository
         var item = await _db.StockHogars
             .AsNoTracking()
             .Where(stock => stock.Id == id && stock.HogarId == hogarId)
+            .AsSplitQuery()
             .Include(stock => stock.Producto)
             .ThenInclude(producto => producto.Categoria)
             .Include(stock => stock.Producto)
