@@ -2066,6 +2066,39 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
             entry => entry.Message.Contains("QuerySplittingBehavior", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task GetById_NoAdvierteDeLimiteSinOrderByYConservaElResumenDeResenas()
+    {
+        var logCapture = new TestLogCapture();
+        using var factory = _factory.WithLogCapture(logCapture);
+        using var client = factory.CreateClient();
+        var auth = await AuthenticateAsync(client);
+        // The seed already stores one review (puntuacion 4) from the authenticated user.
+        var seed = await SeedRecetaCompletaAsync(factory, client, auth, "Flan resumen");
+
+        using var otroClient = factory.CreateClient();
+        var segundo = await AuthenticateAsync(otroClient);
+        using var tercerClient = factory.CreateClient();
+        var tercero = await AuthenticateAsync(tercerClient);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NidoDbContext>();
+            db.ReseniasReceta.AddRange(
+                new ReseniasRecetum { Id = Guid.NewGuid(), RecetaId = seed.RecetaId, HogarId = auth.HogarId, UsuarioId = segundo.UsuarioId, Puntuacion = 5, CreatedAt = DateTime.UtcNow },
+                new ReseniasRecetum { Id = Guid.NewGuid(), RecetaId = seed.RecetaId, HogarId = auth.HogarId, UsuarioId = tercero.UsuarioId, Puntuacion = null, CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        logCapture.Clear();
+
+        var detalle = await ReadJsonAsync(await client.GetAsync($"/api/recetas/{seed.RecetaId}"));
+
+        Assert.Equal(4.5m, detalle.GetProperty("calificacionPromedio").GetDecimal());
+        Assert.Equal(2, detalle.GetProperty("calificacionTotal").GetInt32());
+        Assert.DoesNotContain(
+            logCapture.Entries,
+            entry => entry.Message.Contains("operator without 'OrderBy'", StringComparison.Ordinal));
+    }
+
     private static void AssertRecetaCompletaConservaDetalle(JsonElement receta, RecetaCompletaSeed seed)
     {
         Assert.Equal("Descripcion larga de prueba", receta.GetProperty("descripcion").GetString());

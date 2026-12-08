@@ -30,8 +30,6 @@ public sealed class AlacenaRepository : IAlacenaRepository
             .Include(stock => stock.Producto)
             .ThenInclude(producto => producto.InfoNutricionalProductos)
             .ThenInclude(info => info.Detalles)
-            .Include(stock => stock.Producto)
-            .ThenInclude(producto => producto.InfoNutricionalProductos)
             .ToListAsync(ct);
 
         return items.Select(stock => ToResult(stock, stock.Producto)).ToList();
@@ -48,8 +46,6 @@ public sealed class AlacenaRepository : IAlacenaRepository
             .Include(stock => stock.Producto)
             .ThenInclude(producto => producto.InfoNutricionalProductos)
             .ThenInclude(info => info.Detalles)
-            .Include(stock => stock.Producto)
-            .ThenInclude(producto => producto.InfoNutricionalProductos)
             .FirstOrDefaultAsync(ct);
 
         return item is null ? null : ToResult(item, item.Producto);

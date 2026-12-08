@@ -98,16 +98,17 @@ public sealed class ResenaRecetaRepository : IResenaRecetaRepository
 
     public async Task<ResenaResumen> GetResumenAsync(Guid recetaId, Guid hogarId, CancellationToken ct)
     {
+        // Grouping by the (already filtered) RecetaId yields at most one row, so no First/FirstOrDefault is needed.
         var stats = await _db.ReseniasReceta
             .AsNoTracking()
             .Where(r => r.RecetaId == recetaId && r.HogarId == hogarId && r.Puntuacion != null)
-            .GroupBy(r => 1)
+            .GroupBy(r => r.RecetaId)
             .Select(g => new { Promedio = g.Average(r => (decimal)r.Puntuacion!.Value), Total = g.Count() })
-            .FirstOrDefaultAsync(ct);
+            .ToListAsync(ct);
 
-        return stats is null
+        return stats.Count == 0
             ? new ResenaResumen(0m, 0)
-            : new ResenaResumen(Math.Round(stats.Promedio, 1), stats.Total);
+            : new ResenaResumen(Math.Round(stats[0].Promedio, 1), stats[0].Total);
     }
 
     public async Task<IReadOnlyDictionary<Guid, ResenaResumen>> GetResumenesAsync(IEnumerable<Guid> recetaIds, Guid hogarId, CancellationToken ct)
