@@ -109,6 +109,7 @@ Run it before (or right after) deploying a commit that contains new migrations.
 - 750 instance hours per month (enough for one always-on-when-awake service).
 - Can be restarted at any time; the filesystem is ephemeral (images live in Neon Object Storage, never on disk).
 - `AlertaDiariaWorker` is scheduled in-process for `11:00 UTC` and does not fire while the instance is asleep.
+- In `Production`, `Microsoft.EntityFrameworkCore` logs (including the per-query SQL from `Microsoft.EntityFrameworkCore.Database.Command`) are emitted only at `Warning` or above (`appsettings.Production.json`). To see SQL temporarily, set `Logging__LogLevel__Microsoft.EntityFrameworkCore=Information` in Render -> Environment (remove it afterwards).
 
 **Neon Free**
 
