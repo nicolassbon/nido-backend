@@ -2115,26 +2115,59 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         AssertUrgenciaIgual(listaConUrgencia, detalleConUrgencia);
         AssertUrgenciaIgual(listaSinUrgencia, detalleSinUrgencia);
 
-        Assert.False(listaSinUrgencia.GetProperty("tieneProductosPorVencer").GetBoolean());
-        Assert.Equal(JsonValueKind.Null, listaSinUrgencia.GetProperty("fechaVencimientoMasProxima").ValueKind);
-        Assert.Equal(JsonValueKind.Null, listaSinUrgencia.GetProperty("diasHastaVencimiento").ValueKind);
-        Assert.Empty(listaSinUrgencia.GetProperty("productosPorVencer").EnumerateArray());
-
-        Assert.True(listaConUrgencia.GetProperty("tieneProductosPorVencer").GetBoolean());
-        var expectedUrgentIds = hoyAntes == hoySeed
-            ? new[] { prodHoyId, prodCantidadNullId, prodLimiteId }
-            : new[] { prodCantidadNullId, prodLimiteId };
-        var expectedEarliest = hoyAntes == hoySeed ? hoySeed : hoySeed.AddDays(1);
-
-        Assert.Equal(expectedEarliest.ToString("yyyy-MM-dd"), listaConUrgencia.GetProperty("fechaVencimientoMasProxima").GetString());
-        AssertDiasHastaVencimiento(expectedEarliest, hoyAntes, hoyDespues, listaConUrgencia.GetProperty("diasHastaVencimiento").GetInt32());
-
-        var urgentProducts = listaConUrgencia.GetProperty("productosPorVencer").EnumerateArray().ToList();
-        Assert.Equal(expectedUrgentIds, urgentProducts.Select(p => p.GetProperty("productoId").GetGuid()).ToArray());
-        foreach (var product in urgentProducts)
+        // Expected urgency is derived from the seeded rows and the UTC day the requests ran on,
+        // so the assertions stay valid if UTC midnight passed between seeding and the requests.
+        var seeded = new (Guid Id, DateOnly Vencimiento, decimal? Cantidad)[]
         {
-            var fecha = DateOnly.Parse(product.GetProperty("fechaVencimiento").GetString()!);
-            AssertDiasHastaVencimiento(fecha, hoyAntes, hoyDespues, product.GetProperty("diasHastaVencimiento").GetInt32());
+            (prodHoyId, hoySeed, 1m),
+            (prodLimiteId, hoySeed.AddDays(diasAlerta), 1m),
+            (prodCantidadNullId, hoySeed.AddDays(1), null),
+            (prodVencidoId, hoySeed.AddDays(-1), 1m),
+            (prodCantidadCeroId, hoySeed.AddDays(1), 0m),
+            (prodFueraVentanaId, hoySeed.AddDays(diasAlerta + 1), 1m),
+        };
+
+        void AssertUrgenciaEsperada(JsonElement receta, params Guid[] productosDeLaReceta)
+        {
+            var esperados = seeded
+                .Where(s => productosDeLaReceta.Contains(s.Id)
+                    && (s.Cantidad is null || s.Cantidad > 0)
+                    && s.Vencimiento >= hoyAntes
+                    && s.Vencimiento <= hoyAntes.AddDays(diasAlerta))
+                .OrderBy(s => s.Vencimiento)
+                .ToList();
+
+            Assert.Equal(esperados.Count > 0, receta.GetProperty("tieneProductosPorVencer").GetBoolean());
+            var urgentes = receta.GetProperty("productosPorVencer").EnumerateArray().ToList();
+            Assert.Equal(esperados.Select(s => s.Id).ToArray(), urgentes.Select(p => p.GetProperty("productoId").GetGuid()).ToArray());
+
+            if (esperados.Count == 0)
+            {
+                Assert.Equal(JsonValueKind.Null, receta.GetProperty("fechaVencimientoMasProxima").ValueKind);
+                Assert.Equal(JsonValueKind.Null, receta.GetProperty("diasHastaVencimiento").ValueKind);
+                return;
+            }
+
+            var masProxima = esperados[0].Vencimiento;
+            Assert.Equal(masProxima.ToString("yyyy-MM-dd"), receta.GetProperty("fechaVencimientoMasProxima").GetString());
+            AssertDiasHastaVencimiento(masProxima, hoyAntes, hoyDespues, receta.GetProperty("diasHastaVencimiento").GetInt32());
+            foreach (var product in urgentes)
+            {
+                var fecha = DateOnly.Parse(product.GetProperty("fechaVencimiento").GetString()!);
+                AssertDiasHastaVencimiento(fecha, hoyAntes, hoyDespues, product.GetProperty("diasHastaVencimiento").GetInt32());
+            }
+        }
+
+        AssertUrgenciaEsperada(listaSinUrgencia, prodVencidoId, prodCantidadCeroId, prodFueraVentanaId);
+        AssertUrgenciaEsperada(listaConUrgencia, prodHoyId, prodLimiteId, prodCantidadNullId, prodVencidoId, prodCantidadCeroId, prodFueraVentanaId);
+
+        // On the seeding day the boundary rows are what make the two recipes differ.
+        if (hoyAntes == hoySeed)
+        {
+            Assert.False(listaSinUrgencia.GetProperty("tieneProductosPorVencer").GetBoolean());
+            Assert.Equal(
+                new[] { prodHoyId, prodCantidadNullId, prodLimiteId },
+                listaConUrgencia.GetProperty("productosPorVencer").EnumerateArray().Select(p => p.GetProperty("productoId").GetGuid()).ToArray());
         }
     }
 
