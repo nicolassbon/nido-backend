@@ -5,6 +5,8 @@ public interface IPaymentRepository
     Task<HouseholdEntitlement> GetSubscriptionAsync(Guid hogarId, CancellationToken ct);
 
     Task<ProcessWebhookOutcome> ProcessWebhookEventAsync(PaymentWebhookEventRecord webhookEvent, PaymentPlanUpdate planUpdate, CancellationToken ct);
+
+    Task ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct);
 }
 
 public sealed record PaymentWebhookEventRecord(

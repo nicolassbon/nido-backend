@@ -106,6 +106,26 @@ public sealed class ProcessWebhookHandlerTests
         Assert.Contains("event-2", repository.ProcessedEventIds);
     }
 
+    [Theory]
+    [InlineData("refunded")]
+    [InlineData("charged_back")]
+    public async Task Handle_RefundedOrChargedBackPayment_RevertsHouseholdToFree(string paymentStatus)
+    {
+        var hogarId = Guid.NewGuid();
+        var repository = new FakePaymentRepository();
+        var transitionAt = new DateTime(2026, 7, 10, 12, 0, 0, DateTimeKind.Utc);
+        var gateway = new FakeMercadoPagoGateway(new MercadoPagoPaymentDetails("payment-refund-1", hogarId, paymentStatus, null, null, transitionAt));
+        var handler = new ProcessWebhookHandler(repository, gateway, new MercadoPagoWebhookSignatureVerifier(), new MercadoPagoOptions { WebhookSecret = Secret });
+        var payload = BuildPayload($"event-{paymentStatus}", "payment", "payment-refund-1");
+        var signature = MercadoPagoSignatureTestHelper.BuildSignature("payment-refund-1", $"request-{paymentStatus}", "1700000000", Secret);
+
+        var result = await handler.Handle(new ProcessWebhookCommand(payload, signature, $"request-{paymentStatus}", "payment-refund-1"), CancellationToken.None);
+
+        Assert.Equal(ProcessWebhookOutcome.Processed, result.Outcome);
+        Assert.Equal(new PaymentPlanUpdate(hogarId, HouseholdPlan.Free, SubscriptionStatus.Cancelled, "payment-refund-1", null, null, transitionAt), repository.LastPlanUpdate);
+        Assert.Contains($"event-{paymentStatus}", repository.ProcessedEventIds);
+    }
+
     [Fact]
     public async Task Handle_SignedPaymentIdDoesNotMatchPayload_ReturnsIgnoredWithoutLookupOrMutation()
     {
@@ -420,6 +440,12 @@ public sealed class ProcessWebhookHandlerTests
             LastPlanUpdate = planUpdate;
             ProcessedEventIds.Add(webhookEvent.ProviderEventId);
             return Task.FromResult(ProcessWebhookOutcome.Processed);
+        }
+
+        public Task ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
+        {
+            LastPlanUpdate = planUpdate;
+            return Task.CompletedTask;
         }
     }
 }

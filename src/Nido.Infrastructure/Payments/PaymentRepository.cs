@@ -69,31 +69,7 @@ public sealed class PaymentRepository : IPaymentRepository, IDevelopmentEntitlem
 
             _context.PaymentWebhookEvents.Add(newEvent);
 
-            var hogarExists = await _context.Hogares.AnyAsync(h => h.Id == planUpdate.HogarId, ct);
-            if (!hogarExists)
-            {
-                throw new InvalidOperationException($"Household (Hogar) with ID '{planUpdate.HogarId}' was not found.");
-            }
-
-            if (planUpdate.SubscriptionStatus == SubscriptionStatus.Active || planUpdate.SubscriptionStatus == SubscriptionStatus.Cancelled)
-            {
-                await _context.Database.ExecuteSqlInterpolatedAsync($"""
-                    UPDATE hogares
-                    SET plan = {planUpdate.Plan.ToResponseString()},
-                        subscription_status = {planUpdate.SubscriptionStatus.ToResponseString(planUpdate.Plan)},
-                        mercado_pago_subscription_id = {planUpdate.ProviderSubscriptionId},
-                        mercado_pago_payment_id = {planUpdate.ProviderPaymentId},
-                        plan_updated_at = {DateTime.UtcNow},
-                        provider_transition_at = {planUpdate.ProviderTransitionAt},
-                        suscripcion_vence_el = {planUpdate.SubscriptionEndsAt}
-                    WHERE id = {planUpdate.HogarId}
-                      AND (provider_transition_at IS NULL OR provider_transition_at <= {planUpdate.ProviderTransitionAt})
-                      AND (
-                          {planUpdate.SubscriptionStatus.ToResponseString(planUpdate.Plan)} <> 'cancelled'
-                          OR mercado_pago_payment_id IS NULL
-                          OR mercado_pago_payment_id = {planUpdate.ProviderPaymentId})
-                    """, ct);
-            }
+            await ApplyPlanUpdateWithinTransactionAsync(planUpdate, ct);
 
             await _context.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
@@ -109,6 +85,56 @@ public sealed class PaymentRepository : IPaymentRepository, IDevelopmentEntitlem
         {
             await transaction.RollbackAsync(ct);
             throw;
+        }
+    }
+
+    public async Task ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
+    {
+        using var transaction = await _context.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(hashtext({planUpdate.HogarId.ToString()}))", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM hogares WHERE id = {planUpdate.HogarId} FOR UPDATE", ct);
+
+            await ApplyPlanUpdateWithinTransactionAsync(planUpdate, ct);
+
+            await transaction.CommitAsync(ct);
+        }
+        catch (Exception)
+        {
+            await transaction.RollbackAsync(ct);
+            throw;
+        }
+    }
+
+    private async Task ApplyPlanUpdateWithinTransactionAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
+    {
+        var hogarExists = await _context.Hogares.AnyAsync(h => h.Id == planUpdate.HogarId, ct);
+        if (!hogarExists)
+        {
+            throw new InvalidOperationException($"Household (Hogar) with ID '{planUpdate.HogarId}' was not found.");
+        }
+
+        if (planUpdate.SubscriptionStatus == SubscriptionStatus.Active || planUpdate.SubscriptionStatus == SubscriptionStatus.Cancelled)
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE hogares
+                SET plan = {planUpdate.Plan.ToResponseString()},
+                    subscription_status = {planUpdate.SubscriptionStatus.ToResponseString(planUpdate.Plan)},
+                    mercado_pago_subscription_id = {planUpdate.ProviderSubscriptionId},
+                    mercado_pago_payment_id = {planUpdate.ProviderPaymentId},
+                    plan_updated_at = {DateTime.UtcNow},
+                    provider_transition_at = {planUpdate.ProviderTransitionAt},
+                    suscripcion_vence_el = {planUpdate.SubscriptionEndsAt}
+                WHERE id = {planUpdate.HogarId}
+                  AND (provider_transition_at IS NULL OR provider_transition_at <= {planUpdate.ProviderTransitionAt})
+                  AND (
+                      {planUpdate.SubscriptionStatus.ToResponseString(planUpdate.Plan)} <> 'cancelled'
+                      OR mercado_pago_payment_id IS NULL
+                      OR mercado_pago_payment_id = {planUpdate.ProviderPaymentId})
+                """, ct);
         }
     }
 

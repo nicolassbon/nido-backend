@@ -1002,6 +1002,418 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
         Assert.Equal("payment-2", PaymentsWebhookController.ResolveSignatureManifestDataId(idOnly));
     }
 
+    [Fact]
+    public async Task CreateCheckout_WhenHouseholdHasActivePaidPremium_ReturnsConflictWithSubscriptionAlreadyActive()
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-checkout-paid-premium");
+        await MakePremiumAsync(factory, user.HogarId, DateTime.UtcNow.AddDays(-5), DateTime.UtcNow.AddDays(25));
+
+        var response = await client.PostAsync("/api/payments/checkout", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsBody>();
+        Assert.NotNull(problem);
+        Assert.Equal(409, problem!.Status);
+        Assert.Equal("subscription_already_active", problem.Title);
+        Assert.Null(gateway.LastCheckoutHogarId);
+    }
+
+    [Fact]
+    public async Task CreateCheckout_WhenHouseholdHasActiveTrial_ReturnsConflictWithSubscriptionAlreadyActive()
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-checkout-active-trial");
+        await MakePremiumAsync(factory, user.HogarId, DateTime.UtcNow.AddDays(7), null);
+
+        var response = await client.PostAsync("/api/payments/checkout", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsBody>();
+        Assert.NotNull(problem);
+        Assert.Equal(409, problem!.Status);
+        Assert.Equal("subscription_already_active", problem.Title);
+        Assert.Null(gateway.LastCheckoutHogarId);
+    }
+
+    [Fact]
+    public async Task ConfirmPayment_WhenApproved_ActivatesPremiumAndReturnsContractBody()
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-confirm-approved");
+        var approvedAt = UtcNowTruncatedToSeconds();
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(
+            "payment-confirm-approved",
+            user.HogarId,
+            "approved",
+            null,
+            approvedAt,
+            approvedAt);
+
+        var response = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId = "payment-confirm-approved" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<ConfirmPaymentBody>();
+        Assert.NotNull(body);
+        Assert.Equal("premium", body!.Plan);
+        Assert.Equal("active", body.SubscriptionStatus);
+        Assert.Null(body.TrialEndsAt);
+        Assert.Equal(approvedAt.AddDays(30), body.SubscriptionEndsAt);
+        Assert.Equal("approved", body.PaymentStatus);
+        Assert.Equal("payment-confirm-approved", gateway.LastPaymentId);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync("/api/finanzas/modo-ahorro", new { activo = true })).StatusCode);
+    }
+
+    [Fact]
+    public async Task ConfirmPayment_WhenPending_ReturnsPendingStatusWithoutActivatingPremium()
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-confirm-pending");
+        var transitionAt = UtcNowTruncatedToSeconds();
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(
+            "payment-confirm-pending",
+            user.HogarId,
+            "pending",
+            null,
+            null,
+            transitionAt);
+
+        var response = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId = "payment-confirm-pending" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<ConfirmPaymentBody>();
+        Assert.NotNull(body);
+        Assert.Equal("free", body!.Plan);
+        Assert.Equal("free", body.SubscriptionStatus);
+        Assert.Null(body.SubscriptionEndsAt);
+        Assert.Equal("pending", body.PaymentStatus);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PatchAsJsonAsync("/api/finanzas/modo-ahorro", new { activo = true })).StatusCode);
+    }
+
+    [Fact]
+    public async Task ConfirmPayment_WhenPaymentBelongsToAnotherHousehold_ReturnsNotFoundWithoutStateChange()
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-confirm-other-hogar");
+        var approvedAt = UtcNowTruncatedToSeconds();
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(
+            "payment-other-hogar",
+            Guid.NewGuid(),
+            "approved",
+            null,
+            approvedAt,
+            approvedAt);
+
+        var response = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId = "payment-other-hogar" });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsBody>();
+        Assert.NotNull(problem);
+        Assert.Equal(404, problem!.Status);
+        Assert.Equal("payment_not_found", problem.Title);
+
+        var subscription = await (await client.GetAsync("/api/payments/subscription"))
+            .Content.ReadFromJsonAsync<SubscriptionBody>();
+        Assert.NotNull(subscription);
+        Assert.Equal("free", subscription!.Plan);
+        Assert.Equal("free", subscription.SubscriptionStatus);
+    }
+
+    [Fact]
+    public async Task ConfirmPayment_ThenWebhook_IsIdempotentWithoutDoubleApplying()
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-confirm-then-webhook");
+        var approvedAt = UtcNowTruncatedToSeconds();
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(
+            "payment-confirm-first",
+            user.HogarId,
+            "approved",
+            null,
+            approvedAt,
+            approvedAt);
+
+        var confirmResponse = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId = "payment-confirm-first" });
+        Assert.Equal(HttpStatusCode.OK, confirmResponse.StatusCode);
+        var confirmBody = await confirmResponse.Content.ReadFromJsonAsync<ConfirmPaymentBody>();
+        Assert.NotNull(confirmBody);
+        Assert.Equal(approvedAt.AddDays(30), confirmBody!.SubscriptionEndsAt);
+
+        using var webhookRequest = BuildWebhookRequest(
+            "/api/webhooks/mercadopago?data.id=payment-confirm-first",
+            "payment-confirm-first",
+            "request-confirm-first",
+            BuildWebhookPayload("event-confirm-first", "payment-confirm-first"));
+        var webhookResponse = await client.SendAsync(webhookRequest);
+        Assert.Equal(HttpStatusCode.OK, webhookResponse.StatusCode);
+
+        var subscription = await (await client.GetAsync("/api/payments/subscription"))
+            .Content.ReadFromJsonAsync<SubscriptionBody>();
+        Assert.NotNull(subscription);
+        Assert.Equal("premium", subscription!.Plan);
+        Assert.Equal("active", subscription.SubscriptionStatus);
+        Assert.Equal(approvedAt.AddDays(30), subscription.SubscriptionEndsAt);
+        Assert.Equal(1, await GetWebhookEventCountAsync(factory, user.HogarId));
+    }
+
+    [Fact]
+    public async Task Webhook_ThenConfirmPayment_IsIdempotentWithoutDoubleApplying()
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-webhook-then-confirm");
+        var approvedAt = UtcNowTruncatedToSeconds();
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(
+            "payment-webhook-first",
+            user.HogarId,
+            "approved",
+            null,
+            approvedAt,
+            approvedAt);
+
+        using var webhookRequest = BuildWebhookRequest(
+            "/api/webhooks/mercadopago?data.id=payment-webhook-first",
+            "payment-webhook-first",
+            "request-webhook-first",
+            BuildWebhookPayload("event-webhook-first", "payment-webhook-first"));
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(webhookRequest)).StatusCode);
+
+        var confirmResponse = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId = "payment-webhook-first" });
+        Assert.Equal(HttpStatusCode.OK, confirmResponse.StatusCode);
+        var confirmBody = await confirmResponse.Content.ReadFromJsonAsync<ConfirmPaymentBody>();
+        Assert.NotNull(confirmBody);
+        Assert.Equal("premium", confirmBody!.Plan);
+        Assert.Equal("active", confirmBody.SubscriptionStatus);
+        Assert.Equal(approvedAt.AddDays(30), confirmBody.SubscriptionEndsAt);
+        Assert.Equal("approved", confirmBody.PaymentStatus);
+        Assert.Equal(1, await GetWebhookEventCountAsync(factory, user.HogarId));
+    }
+
+    [Fact]
+    public async Task ConfirmPayment_WhenGatewayFails_ReturnsServiceUnavailable()
+    {
+        var gateway = new FakeMercadoPagoGateway
+        {
+            PaymentLookupException = new HttpRequestException("Mercado Pago unavailable", null, HttpStatusCode.BadGateway)
+        };
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        await AuthenticateAsync(client, "payments-confirm-gateway-failure");
+
+        var response = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId = "payment-gateway-fail" });
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsBody>();
+        Assert.NotNull(problem);
+        Assert.Equal(503, problem!.Status);
+        Assert.Equal("payment_gateway_unavailable", problem.Title);
+    }
+
+    [Fact]
+    public async Task ConfirmPayment_WhenMercadoPagoDisabled_ReturnsServiceUnavailableProblemDetails()
+    {
+        using var factory = _factory.WithConfiguration(new Dictionary<string, string?>
+        {
+            ["MercadoPago:Mode"] = "Disabled",
+            ["MercadoPago:AccessToken"] = null,
+            ["MercadoPago:WebhookSecret"] = null,
+            ["MercadoPago:PublicKey"] = null
+        });
+        using var client = factory.CreateClient();
+        await AuthenticateAsync(client, "payments-confirm-disabled");
+
+        var response = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId = "payment-disabled" });
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsBody>();
+        Assert.NotNull(problem);
+        Assert.Equal(503, problem!.Status);
+        Assert.Equal("MERCADO_PAGO_DISABLED", problem.Title);
+        Assert.Equal("Mercado Pago payments are disabled in this environment.", problem.Detail);
+    }
+
+    [Theory]
+    [InlineData("refunded")]
+    [InlineData("charged_back")]
+    public async Task Webhook_WhenCurrentPaymentIsRefundedOrChargedBack_RevokesPremiumImmediately(string paymentStatus)
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, $"payments-webhook-{paymentStatus}");
+        var approvedAt = UtcNowTruncatedToSeconds().AddHours(-1);
+        var paymentId = $"payment-webhook-{paymentStatus}";
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(paymentId, user.HogarId, "approved", null, approvedAt, approvedAt);
+        using var approval = BuildWebhookRequest(
+            $"/api/webhooks/mercadopago?data.id={paymentId}",
+            paymentId,
+            $"request-approve-{paymentStatus}",
+            BuildWebhookPayload($"event-approve-{paymentStatus}", paymentId));
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(approval)).StatusCode);
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(paymentId, user.HogarId, paymentStatus, null, null, approvedAt.AddHours(1));
+        using var refund = BuildWebhookRequest(
+            $"/api/webhooks/mercadopago?data.id={paymentId}",
+            paymentId,
+            $"request-revoke-{paymentStatus}",
+            BuildWebhookPayload($"event-revoke-{paymentStatus}", paymentId));
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(refund)).StatusCode);
+
+        var subscription = await (await client.GetAsync("/api/payments/subscription"))
+            .Content.ReadFromJsonAsync<SubscriptionBody>();
+        Assert.NotNull(subscription);
+        Assert.Equal("free", subscription!.Plan);
+        Assert.Equal("cancelled", subscription.SubscriptionStatus);
+        Assert.Null(subscription.SubscriptionEndsAt);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PatchAsJsonAsync("/api/finanzas/modo-ahorro", new { activo = true })).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("refunded")]
+    [InlineData("charged_back")]
+    public async Task ConfirmPayment_WhenCurrentPaymentIsRefundedOrChargedBack_RevokesPremiumImmediately(string paymentStatus)
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, $"payments-confirm-{paymentStatus}");
+        var approvedAt = UtcNowTruncatedToSeconds().AddHours(-1);
+        var paymentId = $"payment-confirm-{paymentStatus}";
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(paymentId, user.HogarId, "approved", null, approvedAt, approvedAt);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId })).StatusCode);
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(paymentId, user.HogarId, paymentStatus, null, null, approvedAt.AddHours(1));
+        var refundResponse = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId });
+        Assert.Equal(HttpStatusCode.OK, refundResponse.StatusCode);
+        var body = await refundResponse.Content.ReadFromJsonAsync<ConfirmPaymentBody>();
+        Assert.NotNull(body);
+        Assert.Equal("free", body!.Plan);
+        Assert.Equal("cancelled", body.SubscriptionStatus);
+        Assert.Null(body.SubscriptionEndsAt);
+        Assert.Equal(paymentStatus, body.PaymentStatus);
+    }
+
+    [Fact]
+    public async Task Webhook_WhenDifferentPaymentIsRefunded_DoesNotDowngradeCurrentPremium()
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-refund-other-payment");
+        var approvedAt = UtcNowTruncatedToSeconds().AddHours(-1);
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails("payment-active-current", user.HogarId, "approved", null, approvedAt, approvedAt);
+        using var approval = BuildWebhookRequest(
+            "/api/webhooks/mercadopago?data.id=payment-active-current",
+            "payment-active-current",
+            "request-active-current",
+            BuildWebhookPayload("event-active-current", "payment-active-current"));
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(approval)).StatusCode);
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails("payment-previous-other", user.HogarId, "refunded", null, null, approvedAt.AddHours(1));
+        using var refund = BuildWebhookRequest(
+            "/api/webhooks/mercadopago?data.id=payment-previous-other",
+            "payment-previous-other",
+            "request-refund-other",
+            BuildWebhookPayload("event-refund-other", "payment-previous-other"));
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(refund)).StatusCode);
+
+        var subscription = await (await client.GetAsync("/api/payments/subscription"))
+            .Content.ReadFromJsonAsync<SubscriptionBody>();
+        Assert.NotNull(subscription);
+        Assert.Equal("premium", subscription!.Plan);
+        Assert.Equal("active", subscription.SubscriptionStatus);
+    }
+
+    [Fact]
+    public async Task ConfirmPayment_WhenStaleTransitionArrivesAfterNewerRefund_PreservesCancelledState()
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-confirm-stale");
+        var approvedAt = UtcNowTruncatedToSeconds().AddHours(-1);
+        const string paymentId = "payment-confirm-stale";
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(paymentId, user.HogarId, "approved", null, approvedAt, approvedAt);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId })).StatusCode);
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(paymentId, user.HogarId, "refunded", null, null, approvedAt.AddHours(1));
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId })).StatusCode);
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails(paymentId, user.HogarId, "approved", null, approvedAt, approvedAt);
+        var staleResponse = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId });
+        Assert.Equal(HttpStatusCode.OK, staleResponse.StatusCode);
+        var body = await staleResponse.Content.ReadFromJsonAsync<ConfirmPaymentBody>();
+        Assert.NotNull(body);
+        Assert.Equal("free", body!.Plan);
+        Assert.Equal("cancelled", body.SubscriptionStatus);
+        Assert.Equal("approved", body.PaymentStatus);
+    }
+
     private static DateTime UtcNowTruncatedToSeconds()
     {
         var now = DateTime.UtcNow;
@@ -1166,6 +1578,7 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
     private sealed record RegisterBody(Guid UsuarioId, Guid HogarId, string AccessToken);
     private sealed record CheckoutPreferenceBody(string PreferenceId, string InitPoint);
     private sealed record SubscriptionBody(string Plan, string SubscriptionStatus, DateTime? TrialEndsAt, DateTime? SubscriptionEndsAt);
+    private sealed record ConfirmPaymentBody(string Plan, string SubscriptionStatus, DateTime? TrialEndsAt, DateTime? SubscriptionEndsAt, string PaymentStatus);
     private sealed record RefreshBody(string AccessToken, string Plan, string SubscriptionStatus, DateTime? TrialEndsAt);
     private sealed record ProblemDetailsBody(int Status, string? Title, string? Detail);
     private sealed record DevelopmentFixtureBody(string Plan, string SubscriptionStatus, DateTime? SubscriptionEndsAt);

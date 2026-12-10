@@ -34,7 +34,7 @@ The `runtime` image contains both the API (`/app/Nido.Api.dll`, default `ENTRYPO
 | `Jwt__Key` | `<high-entropy-secret>` | Required at startup (`JwtOptions`); use at least 32 random bytes |
 | `Google__ClientId` | `<google-oauth-client-id>` | Required at startup (`GoogleOptions`) |
 | `Frontend__BaseUrl` | `https://nidoapp.online` | Required absolute HTTPS URL in `Production` (`FrontendOptions`). Defaults to `https://nidoapp.online` in `appsettings.Production.json` |
-| `MercadoPago__Mode` | `Disabled` | Boots without Mercado Pago credentials; checkout returns `503` and webhooks return `200 OK` |
+| `MercadoPago__Mode` | `Disabled` | Boots without Mercado Pago credentials; checkout and confirm return `503` and webhooks return `200 OK` |
 | `ForwardedHeaders__Enabled` | `true` | Honors Railway's TLS proxy `X-Forwarded-For` and `X-Forwarded-Proto` headers (`ForwardLimit=1`) so rate limiting and scheme detection see the real client IP and `https` |
 | `Cors__AllowedOrigins__0` | `https://nidoapp.online` | Primary frontend origin |
 | `Cors__AllowedOrigins__1` | `https://www.nidoapp.online` | Secondary `www` frontend origin |

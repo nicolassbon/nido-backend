@@ -9,6 +9,7 @@ public static class DependencyInjection
         services.AddScoped<EntitlementService>();
         services.AddScoped<IEntitlementService>(sp => sp.GetRequiredService<EntitlementService>());
         services.AddScoped<CreateCheckoutPreferenceHandler>();
+        services.AddScoped<ConfirmPaymentHandler>();
         services.AddScoped<GetSubscriptionHandler>();
         services.AddScoped<SetDevelopmentEntitlementHandler>();
         services.AddScoped<ProcessWebhookHandler>();

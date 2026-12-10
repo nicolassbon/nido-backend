@@ -48,7 +48,7 @@ Create **New -> Web Service** from the `nido-backend` GitHub repository and set:
 | `Jwt__Key` | `<high-entropy-secret>` | Required at startup; at least 32 random bytes |
 | `Google__ClientId` | `<google-oauth-client-id>` | Required at startup |
 | `Frontend__BaseUrl` | `https://nidoapp.online` | Absolute HTTPS URL, required in `Production`. Defaults to `https://nidoapp.online` in `appsettings.Production.json`; set it to the Vercel/landing origin if that differs. |
-| `MercadoPago__Mode` | `Disabled` | Boots without Mercado Pago credentials; checkout returns `503`, webhooks return `200 OK` |
+| `MercadoPago__Mode` | `Disabled` | Boots without Mercado Pago credentials; checkout and confirm return `503`, webhooks return `200 OK` |
 | `ForwardedHeaders__Enabled` | `true` | Honors Render's TLS proxy `X-Forwarded-For` / `X-Forwarded-Proto` (`ForwardLimit=1`) so rate limiting and scheme detection see the real client IP and `https` |
 | `Cors__AllowedOrigins__0` | `https://nidoapp.online` | Primary frontend origin (use the Vercel URL if the custom domain is not set up) |
 | `Cors__AllowedOrigins__1` | `https://www.nidoapp.online` | Secondary `www` origin |

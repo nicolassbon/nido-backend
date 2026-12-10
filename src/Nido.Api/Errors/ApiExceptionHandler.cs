@@ -124,6 +124,9 @@ public sealed class ApiExceptionHandler : IExceptionHandler
 
         // Payment plan exceptions
         PremiumRequiredException => (StatusCodes.Status403Forbidden, "Forbidden"),
+        SubscriptionAlreadyActiveException => (StatusCodes.Status409Conflict, "Conflict"),
+        PaymentNotFoundException => (StatusCodes.Status404NotFound, "Not found"),
+        PaymentGatewayUnavailableException => (StatusCodes.Status503ServiceUnavailable, "Service unavailable"),
         MercadoPagoDisabledException => (StatusCodes.Status503ServiceUnavailable, "Service unavailable"),
 
         // Preferencias exceptions
