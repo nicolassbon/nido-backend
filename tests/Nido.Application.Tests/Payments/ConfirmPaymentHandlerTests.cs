@@ -128,6 +128,7 @@ public sealed class ConfirmPaymentHandlerTests
     [InlineData("   ")]
     [InlineData("0")]
     [InlineData("123456789012345678901")]
+    [InlineData("123\n")]
     public async Task Handle_NonCanonicalPaymentId_ThrowsInvalidPaymentIdWithoutCallingGateway(string invalidPaymentId)
     {
         var gateway = new FakeMercadoPagoGateway(new MercadoPagoPaymentDetails("123456", Guid.NewGuid(), "approved", null, DateTime.UtcNow, DateTime.UtcNow));
@@ -160,6 +161,8 @@ public sealed class ConfirmPaymentHandlerTests
     [InlineData(HttpStatusCode.Forbidden)]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
     public async Task Handle_GatewayAuthOrServerFailure_ThrowsPaymentGatewayUnavailable(HttpStatusCode statusCode)
     {
         var gateway = new FakeMercadoPagoGateway(new HttpRequestException("Gateway error", null, statusCode));
@@ -243,6 +246,26 @@ public sealed class ConfirmPaymentHandlerTests
         Assert.Contains("confirm", info.Message);
     }
 
+    [Fact]
+    public async Task Handle_WhenRepositoryDoesNotApplyTransition_DoesNotLogGrantOrRevoke()
+    {
+        var hogarId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        var gateway = new FakeMercadoPagoGateway(new MercadoPagoPaymentDetails("123456", hogarId, "refunded", null, null, now));
+        var repository = new FakePaymentRepository { Applies = false };
+        var logger = new RecordingLogger<ConfirmPaymentHandler>();
+        var handler = new ConfirmPaymentHandler(
+            gateway,
+            repository,
+            new FakeEntitlementService(new HouseholdEntitlement(HouseholdPlan.Premium, SubscriptionStatus.Active, now.AddDays(10))),
+            logger);
+
+        await handler.Handle(new ConfirmPaymentCommand(hogarId, "123456"), CancellationToken.None);
+
+        Assert.NotNull(repository.LastAppliedUpdate);
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Information);
+    }
+
     private sealed class FakeMercadoPagoGateway : IMercadoPagoGateway
     {
         private readonly MercadoPagoPaymentDetails? _payment;
@@ -293,10 +316,12 @@ public sealed class ConfirmPaymentHandlerTests
         public Task<ProcessWebhookOutcome> ProcessWebhookEventAsync(PaymentWebhookEventRecord webhookEvent, PaymentPlanUpdate planUpdate, CancellationToken ct)
             => Task.FromResult(ProcessWebhookOutcome.Processed);
 
-        public Task ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
+        public bool Applies { get; set; } = true;
+
+        public Task<bool> ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
         {
             LastAppliedUpdate = planUpdate;
-            return Task.CompletedTask;
+            return Task.FromResult(Applies);
         }
     }
 

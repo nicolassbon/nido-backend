@@ -7,7 +7,7 @@ namespace Nido.Application.Payments;
 
 public sealed class ConfirmPaymentHandler
 {
-    private static readonly Regex CanonicalPaymentIdPattern = new("^[1-9][0-9]{0,19}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex CanonicalPaymentIdPattern = new(@"^[1-9][0-9]{0,19}\z", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly IMercadoPagoGateway _gateway;
     private readonly IPaymentRepository _repository;
@@ -89,9 +89,9 @@ public sealed class ConfirmPaymentHandler
         if (PaymentTransitionResolver.HasRequiredTimestamps(payment))
         {
             var update = PaymentTransitionResolver.ResolvePlanUpdate(payment);
-            await _repository.ApplyPaymentPlanUpdateAsync(update, ct);
+            var applied = await _repository.ApplyPaymentPlanUpdateAsync(update, ct);
 
-            if (update.SubscriptionStatus is SubscriptionStatus.Active or SubscriptionStatus.Cancelled)
+            if (applied)
             {
                 _logger?.LogInformation(
                     "Confirmed Mercado Pago payment transition. HogarId: {HogarId}, PaymentId: {PaymentId}, Status: {Status}, Source: {Source}",
@@ -125,7 +125,9 @@ public sealed class ConfirmPaymentHandler
         => statusCode is { } code
             && (int)code is >= 400 and <= 499
             && code != HttpStatusCode.Unauthorized
-            && code != HttpStatusCode.Forbidden;
+            && code != HttpStatusCode.Forbidden
+            && code != HttpStatusCode.RequestTimeout
+            && code != HttpStatusCode.TooManyRequests;
 }
 
 public sealed record ConfirmPaymentCommand(Guid HogarId, string PaymentId);

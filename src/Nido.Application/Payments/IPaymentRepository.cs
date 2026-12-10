@@ -6,7 +6,8 @@ public interface IPaymentRepository
 
     Task<ProcessWebhookOutcome> ProcessWebhookEventAsync(PaymentWebhookEventRecord webhookEvent, PaymentPlanUpdate planUpdate, CancellationToken ct);
 
-    Task ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct);
+    /// <returns>True when the household row changed; false when the transition was stale or not applicable.</returns>
+    Task<bool> ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct);
 }
 
 public sealed record PaymentWebhookEventRecord(

@@ -88,7 +88,7 @@ public sealed class PaymentRepository : IPaymentRepository, IDevelopmentEntitlem
         }
     }
 
-    public async Task ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
+    public async Task<bool> ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
     {
         using var transaction = await _context.Database.BeginTransactionAsync(ct);
         try
@@ -98,9 +98,10 @@ public sealed class PaymentRepository : IPaymentRepository, IDevelopmentEntitlem
             await _context.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM hogares WHERE id = {planUpdate.HogarId} FOR UPDATE", ct);
 
-            await ApplyPlanUpdateWithinTransactionAsync(planUpdate, ct);
+            var rowsChanged = await ApplyPlanUpdateWithinTransactionAsync(planUpdate, ct);
 
             await transaction.CommitAsync(ct);
+            return rowsChanged > 0;
         }
         catch (Exception)
         {
@@ -109,7 +110,7 @@ public sealed class PaymentRepository : IPaymentRepository, IDevelopmentEntitlem
         }
     }
 
-    private async Task ApplyPlanUpdateWithinTransactionAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
+    private async Task<int> ApplyPlanUpdateWithinTransactionAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
     {
         var hogarExists = await _context.Hogares.AnyAsync(h => h.Id == planUpdate.HogarId, ct);
         if (!hogarExists)
@@ -119,7 +120,7 @@ public sealed class PaymentRepository : IPaymentRepository, IDevelopmentEntitlem
 
         if (planUpdate.SubscriptionStatus == SubscriptionStatus.Active || planUpdate.SubscriptionStatus == SubscriptionStatus.Cancelled)
         {
-            await _context.Database.ExecuteSqlInterpolatedAsync($"""
+            return await _context.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE hogares
                 SET plan = {planUpdate.Plan.ToResponseString()},
                     subscription_status = {planUpdate.SubscriptionStatus.ToResponseString(planUpdate.Plan)},
@@ -136,6 +137,8 @@ public sealed class PaymentRepository : IPaymentRepository, IDevelopmentEntitlem
                       OR mercado_pago_payment_id = {planUpdate.ProviderPaymentId})
                 """, ct);
         }
+
+        return 0;
     }
 
     public async Task<HouseholdEntitlement> SetAsync(

@@ -322,6 +322,23 @@ public sealed class MercadoPagoHttpGatewayTests
         Assert.Equal(expectedId, payment.ProviderPaymentId);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"id\":null,")]
+    [InlineData("\"id\":\"\",")]
+    public async Task GetPaymentAsync_WhenResponseHasNoUsableId_FallsBackToRequestedId(string idMember)
+    {
+        var hogarId = Guid.NewGuid();
+        var gateway = CreateGateway(new CapturingHttpMessageHandler(
+            HttpStatusCode.OK,
+            $"{{{idMember}\"external_reference\":\"{hogarId}\",\"status\":\"approved\",\"date_approved\":\"2026-07-10T12:00:00Z\",\"date_last_updated\":\"2026-07-10T12:05:00Z\"}}"),
+            new MercadoPagoOptions { AccessToken = "test-token" });
+
+        var payment = await gateway.GetPaymentAsync("123", CancellationToken.None);
+
+        Assert.Equal("123", payment.ProviderPaymentId);
+    }
+
     private static MercadoPagoHttpGateway CreateGateway(CapturingHttpMessageHandler handler, MercadoPagoOptions options)
     {
         var client = new HttpClient(handler)

@@ -442,10 +442,10 @@ public sealed class ProcessWebhookHandlerTests
             return Task.FromResult(ProcessWebhookOutcome.Processed);
         }
 
-        public Task ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
+        public Task<bool> ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
         {
             LastPlanUpdate = planUpdate;
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
     }
 }
