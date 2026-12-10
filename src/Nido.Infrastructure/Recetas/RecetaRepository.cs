@@ -114,7 +114,7 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
         var hoy = DateOnly.FromDateTime(DateTime.UtcNow);
         var diasAlerta = await GetDiasAlertaAsync(usuarioId, ct);
         var productosEnStock = await GetProductosEnStockAsync(hogarId, ct);
-        var productosPorVencer = await GetProductosPorVencerForListAsync(hogarId, hoy, diasAlerta, ct);
+        var productosPorVencer = await GetProductosPorVencerAsync(hogarId, hoy, diasAlerta, ct);
         var vecesCocinadas = await GetVecesCocinadadasAsync(hogarId, ct);
         var resumenes = await _resenaRepository.GetResumenesAsync(recetas.Select(r => r.Id), hogarId, ct);
         var guardadas = await GetRecetasGuardadasIdsAsync(hogarId, ct);
@@ -401,7 +401,7 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
     private RecetaResult ToResult(
         Receta receta,
         IReadOnlySet<Guid> productosEnStock,
-        IReadOnlyList<Nido.Infrastructure.Persistence.Entities.StockHogar> productosPorVencer,
+        IReadOnlyList<StockPorVencerRow> productosPorVencer,
         IReadOnlyList<ProductoCompraEstandar> productosCompraEstandar,
         DateOnly hoy,
         int vecesCocinada,
@@ -409,7 +409,10 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
         bool guardada)
     {
         var nutricion = receta.InfoNutricionalReceta.FirstOrDefault();
-        var urgencia = CalculateUrgencia(receta, productosPorVencer, hoy);
+        var urgencia = CalculateUrgencia(
+            receta.IngredientesReceta.Select(i => new RecetaListIngredienteRow(i.NombreIngrediente, i.ProductoId, i.Producto?.Nombre)),
+            productosPorVencer,
+            hoy);
 
         return new RecetaResult(
             receta.Id,
@@ -521,15 +524,6 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
                 producto.FechaVencimiento.DayNumber - hoy.DayNumber)).ToList(),
             guardada);
     }
-
-    private static UrgenciaReceta CalculateUrgencia(
-        Receta receta,
-        IReadOnlyList<Nido.Infrastructure.Persistence.Entities.StockHogar> productosPorVencer,
-        DateOnly hoy)
-        => CalculateUrgencia(
-            receta.IngredientesReceta.Select(i => new RecetaListIngredienteRow(i.NombreIngrediente, i.ProductoId, i.Producto?.Nombre)),
-            productosPorVencer.Select(s => new StockPorVencerRow(s.ProductoId, s.Producto?.Nombre, s.FechaVencimiento!.Value)).ToList(),
-            hoy);
 
     private static UrgenciaReceta CalculateUrgencia(
         IEnumerable<RecetaListIngredienteRow> ingredientes,
@@ -750,7 +744,7 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
             : defaultDiasAlerta;
     }
 
-    private async Task<IReadOnlyList<StockPorVencerRow>> GetProductosPorVencerForListAsync(
+    private async Task<IReadOnlyList<StockPorVencerRow>> GetProductosPorVencerAsync(
         Guid hogarId,
         DateOnly hoy,
         int diasAlerta,
@@ -772,28 +766,6 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
                 stock.ProductoId,
                 stock.Producto != null ? stock.Producto.Nombre : null,
                 stock.FechaVencimiento!.Value))
-            .ToListAsync(ct);
-    }
-
-    private async Task<IReadOnlyList<Nido.Infrastructure.Persistence.Entities.StockHogar>> GetProductosPorVencerAsync(
-        Guid hogarId,
-        DateOnly hoy,
-        int diasAlerta,
-        CancellationToken ct)
-    {
-        if (hogarId == Guid.Empty)
-            return [];
-
-        var hasta = hoy.AddDays(diasAlerta);
-
-        return await _db.StockHogars
-            .AsNoTracking()
-            .Include(stock => stock.Producto)
-            .Where(stock => stock.HogarId == hogarId
-                         && (stock.CantidadActual == null || stock.CantidadActual > 0)
-                         && stock.FechaVencimiento.HasValue
-                         && stock.FechaVencimiento.Value >= hoy
-                         && stock.FechaVencimiento.Value <= hasta)
             .ToListAsync(ct);
     }
 

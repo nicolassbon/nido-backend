@@ -1995,17 +1995,171 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
             .Select(entry => entry.Message)
             .ToList();
         Assert.NotEmpty(sql);
-        Assert.Contains(sql, s => s.Contains("productos", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(sql, s => s.Contains("codigo_barras", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(sql, s => s.Contains("cantidad_compra_estandar", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(sql, s => s.Contains("unidad_compra_estandar", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(sql, s => s.Contains("categoria_id", StringComparison.OrdinalIgnoreCase));
-
         var consultasRecetas = sql.Where(s => s.Contains("FROM recetas AS", StringComparison.OrdinalIgnoreCase)).ToList();
         Assert.NotEmpty(consultasRecetas);
         Assert.DoesNotContain(consultasRecetas, s => s.Contains("descripcion", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(consultasRecetas, s => s.Contains("porciones", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(consultasRecetas, s => s.Contains("fuente_id", StringComparison.OrdinalIgnoreCase));
+
+        var consultasIngredientes = consultasRecetas
+            .Where(s => s.Contains("ingredientes_receta", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        Assert.NotEmpty(consultasIngredientes);
+        var joinProducto = consultasIngredientes
+            .Select(s => (Sql: s, Match: System.Text.RegularExpressions.Regex.Match(
+                s,
+                @"JOIN\s+""?productos""?\s+AS\s+""?(?<alias>\w+)""?",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
+            .FirstOrDefault(x => x.Match.Success);
+        Assert.True(joinProducto.Match is { Success: true }, "La consulta de ingredientes debe hacer JOIN con productos.");
+        var productoAlias = joinProducto.Match.Groups["alias"].Value;
+        Assert.Contains($"{productoAlias}.nombre", joinProducto.Sql, StringComparison.OrdinalIgnoreCase);
+
+        Assert.DoesNotContain(consultasIngredientes, s => s.Contains("codigo_barras", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(consultasIngredientes, s => s.Contains("cantidad_compra_estandar", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(consultasIngredientes, s => s.Contains("unidad_compra_estandar", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(consultasIngredientes, s => s.Contains("categoria_id", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GetAll_UrgenciaEnBordesDeVencimientoYCantidadCoincideConElDetalle()
+    {
+        const int diasAlerta = 3;
+        var auth = await AuthenticateAsync();
+        var hoySeed = DateOnly.FromDateTime(DateTime.UtcNow);
+        var sufijo = Guid.NewGuid().ToString("N")[..8];
+
+        var prodHoyId = Guid.NewGuid();
+        var prodLimiteId = Guid.NewGuid();
+        var prodCantidadNullId = Guid.NewGuid();
+        var prodVencidoId = Guid.NewGuid();
+        var prodCantidadCeroId = Guid.NewGuid();
+        var prodFueraVentanaId = Guid.NewGuid();
+        var recetaConUrgenciaId = Guid.NewGuid();
+        var recetaSinUrgenciaId = Guid.NewGuid();
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NidoDbContext>();
+            var usuario = await db.Usuarios.SingleAsync(u => u.Id == auth.UsuarioId);
+            usuario.AlertaVencimientoDias = diasAlerta;
+
+            db.Productos.AddRange(
+                new Producto { Id = prodHoyId, Nombre = "Yogur natural" },
+                new Producto { Id = prodLimiteId, Nombre = "Crema doble" },
+                new Producto { Id = prodCantidadNullId, Nombre = "Manteca pomada" },
+                new Producto { Id = prodVencidoId, Nombre = "Queso rallado" },
+                new Producto { Id = prodCantidadCeroId, Nombre = "Leche descremada" },
+                new Producto { Id = prodFueraVentanaId, Nombre = "Ricota fresca" });
+
+            db.Recetas.AddRange(
+                new Receta { Id = recetaConUrgenciaId, Nombre = $"Receta bordes urgencia {sufijo}", Dificultad = "Facil", Porciones = 2 },
+                new Receta { Id = recetaSinUrgenciaId, Nombre = $"Receta bordes sin urgencia {sufijo}", Dificultad = "Facil", Porciones = 2 });
+
+            db.IngredientesReceta.AddRange(
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaConUrgenciaId, ProductoId = prodHoyId, NombreIngrediente = "Yogur" },
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaConUrgenciaId, ProductoId = prodLimiteId, NombreIngrediente = "Crema" },
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaConUrgenciaId, ProductoId = null, NombreIngrediente = "Manteca pomada" },
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaConUrgenciaId, ProductoId = prodVencidoId, NombreIngrediente = "Queso" },
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaConUrgenciaId, ProductoId = prodCantidadCeroId, NombreIngrediente = "Leche" },
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaConUrgenciaId, ProductoId = prodFueraVentanaId, NombreIngrediente = "Ricota" },
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaSinUrgenciaId, ProductoId = prodVencidoId, NombreIngrediente = "Queso" },
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaSinUrgenciaId, ProductoId = prodCantidadCeroId, NombreIngrediente = "Leche" },
+                new IngredientesRecetum { Id = Guid.NewGuid(), RecetaId = recetaSinUrgenciaId, ProductoId = prodFueraVentanaId, NombreIngrediente = "Ricota" });
+
+            StockHogar BuildStock(Guid productoId, DateOnly vencimiento, decimal? cantidad) => new()
+            {
+                Id = Guid.NewGuid(),
+                HogarId = auth.HogarId,
+                ProductoId = productoId,
+                CargadoPor = auth.UsuarioId,
+                UpdatedBy = auth.UsuarioId,
+                CantidadActual = cantidad,
+                UnidadMedida = "unidad",
+                FechaVencimiento = vencimiento,
+                Ubicacion = "Heladera",
+                EstaAbierto = false,
+                PorcentajeConsumido = 0m
+            };
+
+            db.StockHogars.AddRange(
+                BuildStock(prodHoyId, hoySeed, 1m),
+                BuildStock(prodLimiteId, hoySeed.AddDays(diasAlerta), 1m),
+                BuildStock(prodCantidadNullId, hoySeed.AddDays(1), null),
+                BuildStock(prodVencidoId, hoySeed.AddDays(-1), 1m),
+                BuildStock(prodCantidadCeroId, hoySeed.AddDays(1), 0m),
+                BuildStock(prodFueraVentanaId, hoySeed.AddDays(diasAlerta + 1), 1m));
+
+            await db.SaveChangesAsync();
+        }
+
+        var hoyAntes = DateOnly.FromDateTime(DateTime.UtcNow);
+        var lista = await ReadJsonAsync(await _client.GetAsync("/api/recetas"));
+        var detalleConUrgencia = await ReadJsonAsync(await _client.GetAsync($"/api/recetas/{recetaConUrgenciaId}"));
+        var detalleSinUrgencia = await ReadJsonAsync(await _client.GetAsync($"/api/recetas/{recetaSinUrgenciaId}"));
+        var hoyDespues = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        // If UTC midnight crossed between the requests, re-fetch on the new UTC date so both endpoints see the same day.
+        if (hoyAntes != hoyDespues)
+        {
+            hoyAntes = hoyDespues;
+            lista = await ReadJsonAsync(await _client.GetAsync("/api/recetas"));
+            detalleConUrgencia = await ReadJsonAsync(await _client.GetAsync($"/api/recetas/{recetaConUrgenciaId}"));
+            detalleSinUrgencia = await ReadJsonAsync(await _client.GetAsync($"/api/recetas/{recetaSinUrgenciaId}"));
+            hoyDespues = DateOnly.FromDateTime(DateTime.UtcNow);
+        }
+
+        var listaConUrgencia = FindById(lista, recetaConUrgenciaId);
+        var listaSinUrgencia = FindById(lista, recetaSinUrgenciaId);
+
+        AssertUrgenciaIgual(listaConUrgencia, detalleConUrgencia);
+        AssertUrgenciaIgual(listaSinUrgencia, detalleSinUrgencia);
+
+        Assert.False(listaSinUrgencia.GetProperty("tieneProductosPorVencer").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, listaSinUrgencia.GetProperty("fechaVencimientoMasProxima").ValueKind);
+        Assert.Equal(JsonValueKind.Null, listaSinUrgencia.GetProperty("diasHastaVencimiento").ValueKind);
+        Assert.Empty(listaSinUrgencia.GetProperty("productosPorVencer").EnumerateArray());
+
+        Assert.True(listaConUrgencia.GetProperty("tieneProductosPorVencer").GetBoolean());
+        var expectedUrgentIds = hoyAntes == hoySeed
+            ? new[] { prodHoyId, prodCantidadNullId, prodLimiteId }
+            : new[] { prodCantidadNullId, prodLimiteId };
+        var expectedEarliest = hoyAntes == hoySeed ? hoySeed : hoySeed.AddDays(1);
+
+        Assert.Equal(expectedEarliest.ToString("yyyy-MM-dd"), listaConUrgencia.GetProperty("fechaVencimientoMasProxima").GetString());
+        AssertDiasHastaVencimiento(expectedEarliest, hoyAntes, hoyDespues, listaConUrgencia.GetProperty("diasHastaVencimiento").GetInt32());
+
+        var urgentProducts = listaConUrgencia.GetProperty("productosPorVencer").EnumerateArray().ToList();
+        Assert.Equal(expectedUrgentIds, urgentProducts.Select(p => p.GetProperty("productoId").GetGuid()).ToArray());
+        foreach (var product in urgentProducts)
+        {
+            var fecha = DateOnly.Parse(product.GetProperty("fechaVencimiento").GetString()!);
+            AssertDiasHastaVencimiento(fecha, hoyAntes, hoyDespues, product.GetProperty("diasHastaVencimiento").GetInt32());
+        }
+    }
+
+    private static void AssertUrgenciaIgual(JsonElement listaItem, JsonElement detalleItem)
+    {
+        Assert.Equal(
+            detalleItem.GetProperty("tieneProductosPorVencer").GetBoolean(),
+            listaItem.GetProperty("tieneProductosPorVencer").GetBoolean());
+        Assert.Equal(
+            detalleItem.GetProperty("fechaVencimientoMasProxima").GetString(),
+            listaItem.GetProperty("fechaVencimientoMasProxima").GetString());
+        Assert.Equal(
+            detalleItem.GetProperty("diasHastaVencimiento").GetRawText(),
+            listaItem.GetProperty("diasHastaVencimiento").GetRawText());
+
+        var detalleProductos = detalleItem.GetProperty("productosPorVencer").EnumerateArray().ToList();
+        var listaProductos = listaItem.GetProperty("productosPorVencer").EnumerateArray().ToList();
+        Assert.Equal(detalleProductos.Count, listaProductos.Count);
+        for (var i = 0; i < detalleProductos.Count; i++)
+        {
+            Assert.Equal(detalleProductos[i].GetProperty("productoId").GetGuid(), listaProductos[i].GetProperty("productoId").GetGuid());
+            Assert.Equal(detalleProductos[i].GetProperty("nombre").GetString(), listaProductos[i].GetProperty("nombre").GetString());
+            Assert.Equal(detalleProductos[i].GetProperty("fechaVencimiento").GetString(), listaProductos[i].GetProperty("fechaVencimiento").GetString());
+            Assert.Equal(detalleProductos[i].GetProperty("diasHastaVencimiento").GetInt32(), listaProductos[i].GetProperty("diasHastaVencimiento").GetInt32());
+        }
     }
 
     // The server reads the UTC date once per request; if midnight UTC passes mid-test either side is valid.
