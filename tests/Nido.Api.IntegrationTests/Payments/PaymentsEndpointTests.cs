@@ -1415,10 +1415,60 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
     }
 
     [Theory]
+    [InlineData("refunded", null, "premium")]
+    [InlineData("charged_back", null, "premium")]
+    [InlineData("refunded", "111", "premium")]
+    [InlineData("charged_back", "111", "premium")]
+    [InlineData("charged_back", "222", "free")]
+    [InlineData("cancelled", null, "free")]
+    [InlineData("cancelled", "111", "premium")]
+    public async Task ConfirmPayment_RefundChargebackCancelled_RevokeOnlyPerCurrentPaymentRules(string status, string? currentPaymentId, string expectedPlan)
+    {
+        var gateway = new FakeMercadoPagoGateway();
+        using var factory = _factory.WithStorageOverride(services =>
+        {
+            services.RemoveAll<IMercadoPagoGateway>();
+            services.AddSingleton<IMercadoPagoGateway>(gateway);
+        });
+        using var client = factory.CreateClient();
+        var user = await AuthenticateAsync(client, "payments-confirm-revoke-rules");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NidoDbContext>();
+            var hogar = await db.Hogares.SingleAsync(x => x.Id == user.HogarId);
+            hogar.Plan = "premium";
+            hogar.SubscriptionStatus = "active";
+            hogar.TrialEndsAt = null;
+            hogar.SuscripcionVenceEl = DateTime.UtcNow.AddDays(30);
+            hogar.MercadoPagoPaymentId = currentPaymentId;
+            hogar.PlanUpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        gateway.PaymentDetails = new MercadoPagoPaymentDetails("222", user.HogarId, status, null, null, UtcNowTruncatedToSeconds());
+        var response = await client.PostAsJsonAsync("/api/payments/confirm", new { paymentId = "222" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var subscription = await (await client.GetAsync("/api/payments/subscription")).Content.ReadFromJsonAsync<SubscriptionBody>();
+        Assert.NotNull(subscription);
+        Assert.Equal(expectedPlan, subscription.Plan);
+    }
+
+    [Theory]
     [InlineData("0123")]
     [InlineData("abc")]
     [InlineData("null")]
     [InlineData("")]
+    [InlineData("-1")]
+    [InlineData("+1")]
+    [InlineData("0")]
+    [InlineData(" 123")]
+    [InlineData("123 ")]
+    [InlineData("123\n")]
+    [InlineData("1e5")]
+    [InlineData("１２３")]
+    [InlineData("0193419397451")]
+    [InlineData("123456789012345678901")]
     public async Task ConfirmPayment_WithNonCanonicalPaymentId_ReturnsBadRequestWithoutGatewayCall(string invalidPaymentId)
     {
         var gateway = new FakeMercadoPagoGateway();
