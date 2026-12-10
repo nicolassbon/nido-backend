@@ -84,17 +84,37 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
         var recetas = await _db.Recetas
             .AsNoTracking()
             .AsSplitQuery()
-            .Include(receta => receta.IngredientesReceta)
-                .ThenInclude(ingrediente => ingrediente.Producto)
-            .Include(receta => receta.InfoNutricionalReceta)
-            .Include(receta => receta.RecetaElectrodomesticos)
             .OrderBy(receta => receta.Nombre)
+            .Select(receta => new RecetaListRow(
+                receta.Id,
+                receta.Nombre,
+                receta.TiempoCoccionMin,
+                receta.Dificultad,
+                receta.ImagenUrl,
+                receta.InfoNutricionalReceta
+                    .Select(info => new RecetaListNutricionRow(
+                        info.Calorias,
+                        info.Proteinas,
+                        info.Carbohidratos,
+                        info.Grasas))
+                    .ToList(),
+                receta.IngredientesReceta
+                    .Select(ingrediente => new RecetaListIngredienteRow(
+                        ingrediente.NombreIngrediente,
+                        ingrediente.ProductoId,
+                        ingrediente.Producto != null ? ingrediente.Producto.Nombre : null))
+                    .ToList(),
+                receta.RecetaElectrodomesticos
+                    .Select(electrodomestico => new RecetaElectrodomesticoResult(
+                        electrodomestico.Id,
+                        electrodomestico.TipoRequerido))
+                    .ToList()))
             .ToListAsync(ct);
 
         var hoy = DateOnly.FromDateTime(DateTime.UtcNow);
         var diasAlerta = await GetDiasAlertaAsync(usuarioId, ct);
         var productosEnStock = await GetProductosEnStockAsync(hogarId, ct);
-        var productosPorVencer = await GetProductosPorVencerAsync(hogarId, hoy, diasAlerta, ct);
+        var productosPorVencer = await GetProductosPorVencerForListAsync(hogarId, hoy, diasAlerta, ct);
         var vecesCocinadas = await GetVecesCocinadadasAsync(hogarId, ct);
         var resumenes = await _resenaRepository.GetResumenesAsync(recetas.Select(r => r.Id), hogarId, ct);
         var guardadas = await GetRecetasGuardadasIdsAsync(hogarId, ct);
@@ -318,14 +338,20 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
     }
 
     private static string BuildIngredientLookupName(IngredientesRecetum ingrediente)
-        => $"{ingrediente.NombreIngrediente} {ingrediente.Producto?.Nombre}".Trim();
+        => BuildIngredientLookupName(ingrediente.NombreIngrediente, ingrediente.Producto?.Nombre);
+
+    private static string BuildIngredientLookupName(string nombreIngrediente, string? productoNombre)
+        => $"{nombreIngrediente} {productoNombre}".Trim();
 
     private static int GetStockMatchScore(Nido.Infrastructure.Persistence.Entities.StockHogar stock, Guid? productoId, string? ingredientName)
+        => GetStockMatchScore(stock.ProductoId, stock.Producto?.Nombre, productoId, ingredientName);
+
+    private static int GetStockMatchScore(Guid stockProductoId, string? stockProductoNombre, Guid? productoId, string? ingredientName)
     {
-        if (productoId.HasValue && stock.ProductoId == productoId.Value)
+        if (productoId.HasValue && stockProductoId == productoId.Value)
             return 1000;
 
-        return GetNameMatchScore(ingredientName, stock.Producto?.Nombre);
+        return GetNameMatchScore(ingredientName, stockProductoNombre);
     }
 
     private static int GetNameMatchScore(string? ingredientName, string? productName)
@@ -450,16 +476,16 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
     }
 
     private RecetaListItemResult ToListItemResult(
-        Receta receta,
+        RecetaListRow receta,
         IReadOnlySet<Guid> productosEnStock,
-        IReadOnlyList<Nido.Infrastructure.Persistence.Entities.StockHogar> productosPorVencer,
+        IReadOnlyList<StockPorVencerRow> productosPorVencer,
         DateOnly hoy,
         int vecesCocinada,
         ResenaResumen resumen,
         bool guardada)
     {
-        var nutricion = receta.InfoNutricionalReceta.FirstOrDefault();
-        var urgencia = CalculateUrgencia(receta, productosPorVencer, hoy);
+        var nutricion = receta.Nutricion.FirstOrDefault();
+        var urgencia = CalculateUrgencia(receta.Ingredientes, productosPorVencer, hoy);
 
         return new RecetaListItemResult(
             receta.Id,
@@ -471,19 +497,16 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
             nutricion?.Proteinas,
             nutricion?.Carbohidratos,
             nutricion?.Grasas,
-            receta.IngredientesReceta
+            receta.Ingredientes
                 .OrderBy(ingrediente => ingrediente.NombreIngrediente)
                 .Select(ingrediente => new RecetaListIngredienteResult(
                     ingrediente.NombreIngrediente,
-                    ingrediente.Producto != null ? ingrediente.Producto.Nombre : null,
+                    ingrediente.ProductoNombre,
                     ingrediente.ProductoId.HasValue && productosEnStock.Contains(ingrediente.ProductoId.Value),
-                    DetectAlergenos(ingrediente)))
+                    DetectAlergenos(ingrediente.NombreIngrediente, ingrediente.ProductoNombre)))
                 .ToList(),
-            receta.RecetaElectrodomesticos
+            receta.Electrodomesticos
                 .OrderBy(electrodomestico => electrodomestico.TipoRequerido)
-                .Select(electrodomestico => new RecetaElectrodomesticoResult(
-                    electrodomestico.Id,
-                    electrodomestico.TipoRequerido))
                 .ToList(),
             vecesCocinada,
             resumen.Promedio,
@@ -503,17 +526,26 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
         Receta receta,
         IReadOnlyList<Nido.Infrastructure.Persistence.Entities.StockHogar> productosPorVencer,
         DateOnly hoy)
+        => CalculateUrgencia(
+            receta.IngredientesReceta.Select(i => new RecetaListIngredienteRow(i.NombreIngrediente, i.ProductoId, i.Producto?.Nombre)),
+            productosPorVencer.Select(s => new StockPorVencerRow(s.ProductoId, s.Producto?.Nombre, s.FechaVencimiento!.Value)).ToList(),
+            hoy);
+
+    private static UrgenciaReceta CalculateUrgencia(
+        IEnumerable<RecetaListIngredienteRow> ingredientes,
+        IReadOnlyList<StockPorVencerRow> productosPorVencer,
+        DateOnly hoy)
     {
-        var productosUrgentes = receta.IngredientesReceta
+        var productosUrgentes = ingredientes
             .SelectMany(ingrediente =>
             {
-                var ingredientName = BuildIngredientLookupName(ingrediente);
+                var ingredientName = BuildIngredientLookupName(ingrediente.NombreIngrediente, ingrediente.ProductoNombre);
                 return productosPorVencer
-                    .Where(stock => GetStockMatchScore(stock, ingrediente.ProductoId, ingredientName) > 0)
+                    .Where(stock => GetStockMatchScore(stock.ProductoId, stock.ProductoNombre, ingrediente.ProductoId, ingredientName) > 0)
                     .Select(stock => new ProductoPorVencerReceta(
                         stock.ProductoId,
-                        stock.Producto?.Nombre ?? ingredientName,
-                        stock.FechaVencimiento!.Value));
+                        stock.ProductoNombre ?? ingredientName,
+                        stock.FechaVencimiento));
             })
             .Where(producto => !string.IsNullOrWhiteSpace(producto.Nombre))
             .GroupBy(producto => producto.ProductoId)
@@ -535,8 +567,11 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
     }
 
     private static IReadOnlyList<string> DetectAlergenos(IngredientesRecetum ingrediente)
+        => DetectAlergenos(ingrediente.NombreIngrediente, ingrediente.Producto?.Nombre);
+
+    private static IReadOnlyList<string> DetectAlergenos(string nombreIngrediente, string? productoNombre)
     {
-        var text = Normalize($"{ingrediente.NombreIngrediente} {ingrediente.Producto?.Nombre}");
+        var text = Normalize($"{nombreIngrediente} {productoNombre}");
         if (string.IsNullOrWhiteSpace(text))
             return [];
 
@@ -660,6 +695,32 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
 
     private readonly record struct ProductoCompraEstandar(Guid Id, string Nombre, decimal Cantidad, string Unidad);
 
+    private sealed record RecetaListRow(
+        Guid Id,
+        string Nombre,
+        int? TiempoCoccionMin,
+        string? Dificultad,
+        string? ImagenUrl,
+        IReadOnlyList<RecetaListNutricionRow> Nutricion,
+        IReadOnlyList<RecetaListIngredienteRow> Ingredientes,
+        IReadOnlyList<RecetaElectrodomesticoResult> Electrodomesticos);
+
+    private sealed record RecetaListNutricionRow(
+        decimal? Calorias,
+        decimal? Proteinas,
+        decimal? Carbohidratos,
+        decimal? Grasas);
+
+    private sealed record RecetaListIngredienteRow(
+        string NombreIngrediente,
+        Guid? ProductoId,
+        string? ProductoNombre);
+
+    private readonly record struct StockPorVencerRow(
+        Guid ProductoId,
+        string? ProductoNombre,
+        DateOnly FechaVencimiento);
+
     private readonly record struct UrgenciaReceta(
         bool TieneProductosPorVencer,
         DateOnly? FechaVencimientoMasProxima,
@@ -687,6 +748,31 @@ public sealed class RecetaRepository : IRecetaRepository, IRecipeImageRepository
         return diasAlerta.HasValue
             ? Math.Clamp(diasAlerta.Value, 1, 365)
             : defaultDiasAlerta;
+    }
+
+    private async Task<IReadOnlyList<StockPorVencerRow>> GetProductosPorVencerForListAsync(
+        Guid hogarId,
+        DateOnly hoy,
+        int diasAlerta,
+        CancellationToken ct)
+    {
+        if (hogarId == Guid.Empty)
+            return [];
+
+        var hasta = hoy.AddDays(diasAlerta);
+
+        return await _db.StockHogars
+            .AsNoTracking()
+            .Where(stock => stock.HogarId == hogarId
+                         && (stock.CantidadActual == null || stock.CantidadActual > 0)
+                         && stock.FechaVencimiento.HasValue
+                         && stock.FechaVencimiento.Value >= hoy
+                         && stock.FechaVencimiento.Value <= hasta)
+            .Select(stock => new StockPorVencerRow(
+                stock.ProductoId,
+                stock.Producto != null ? stock.Producto.Nombre : null,
+                stock.FechaVencimiento!.Value))
+            .ToListAsync(ct);
     }
 
     private async Task<IReadOnlyList<Nido.Infrastructure.Persistence.Entities.StockHogar>> GetProductosPorVencerAsync(

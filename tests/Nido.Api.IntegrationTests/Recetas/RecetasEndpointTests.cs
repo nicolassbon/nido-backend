@@ -1978,6 +1978,36 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         Assert.DoesNotContain(conIngredientes, s => conElectrodomesticos.Contains(s));
     }
 
+    [Fact]
+    public async Task GetAll_NoSeleccionaColumnasInnecesariasDeProducto()
+    {
+        var logCapture = new TestLogCapture();
+        using var factory = _factory.WithLogCapture(logCapture);
+        using var client = factory.CreateClient();
+        var auth = await AuthenticateAsync(client);
+        await SeedRecetaCompletaAsync(factory, client, auth, "Flan proyeccion");
+        logCapture.Clear();
+
+        var response = await client.GetAsync("/api/recetas");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var sql = logCapture.EntriesForCategory("Microsoft.EntityFrameworkCore.Database.Command")
+            .Select(entry => entry.Message)
+            .ToList();
+        Assert.NotEmpty(sql);
+        Assert.Contains(sql, s => s.Contains("productos", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(sql, s => s.Contains("codigo_barras", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(sql, s => s.Contains("cantidad_compra_estandar", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(sql, s => s.Contains("unidad_compra_estandar", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(sql, s => s.Contains("categoria_id", StringComparison.OrdinalIgnoreCase));
+
+        var consultasRecetas = sql.Where(s => s.Contains("FROM recetas AS", StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.NotEmpty(consultasRecetas);
+        Assert.DoesNotContain(consultasRecetas, s => s.Contains("descripcion", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(consultasRecetas, s => s.Contains("porciones", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(consultasRecetas, s => s.Contains("fuente_id", StringComparison.OrdinalIgnoreCase));
+    }
+
     // The server reads the UTC date once per request; if midnight UTC passes mid-test either side is valid.
     private static void AssertDiasHastaVencimiento(DateOnly vencimiento, DateOnly hoyAntes, DateOnly hoyDespues, int actual)
         => Assert.Contains(actual, new[] { vencimiento.DayNumber - hoyAntes.DayNumber, vencimiento.DayNumber - hoyDespues.DayNumber });
