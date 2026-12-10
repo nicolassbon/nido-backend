@@ -92,6 +92,7 @@ public sealed class MercadoPagoHttpGateway : IMercadoPagoGateway
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         var root = document.RootElement;
+        var providerPaymentId = TryGetProviderPaymentId(root) ?? paymentId;
         var externalReference = root.GetProperty("external_reference").GetString() ?? string.Empty;
         var status = root.GetProperty("status").GetString() ?? string.Empty;
         var subscriptionId = root.TryGetProperty("preapproval_id", out var preapproval) ? preapproval.GetString() : null;
@@ -104,7 +105,24 @@ public sealed class MercadoPagoHttpGateway : IMercadoPagoGateway
             throw new InvalidOperationException($"Invalid HogarId in payment external_reference: '{externalReference}'");
         }
 
-        return new MercadoPagoPaymentDetails(paymentId, hogarId, status, subscriptionId, dateApproved, providerTransitionAt);
+        return new MercadoPagoPaymentDetails(providerPaymentId, hogarId, status, subscriptionId, dateApproved, providerTransitionAt);
+    }
+
+    private static string? TryGetProviderPaymentId(JsonElement root)
+    {
+        if (!root.TryGetProperty("id", out var value))
+        {
+            return null;
+        }
+
+        var parsed = value.ValueKind switch
+        {
+            JsonValueKind.Number => value.GetRawText(),
+            JsonValueKind.String => value.GetString()?.Trim(),
+            _ => null
+        };
+
+        return string.IsNullOrWhiteSpace(parsed) ? null : parsed;
     }
 
     private static DateTime? TryParseProviderUtcDate(JsonElement root, string propertyName)

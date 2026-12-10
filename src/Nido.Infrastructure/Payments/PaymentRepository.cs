@@ -132,7 +132,7 @@ public sealed class PaymentRepository : IPaymentRepository, IDevelopmentEntitlem
                   AND (provider_transition_at IS NULL OR provider_transition_at <= {planUpdate.ProviderTransitionAt})
                   AND (
                       {planUpdate.SubscriptionStatus.ToResponseString(planUpdate.Plan)} <> 'cancelled'
-                      OR mercado_pago_payment_id IS NULL
+                      OR (NOT {planUpdate.RequireMatchingPaymentIdOnCancel} AND mercado_pago_payment_id IS NULL)
                       OR mercado_pago_payment_id = {planUpdate.ProviderPaymentId})
                 """, ct);
         }

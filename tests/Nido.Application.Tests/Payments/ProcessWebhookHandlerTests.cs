@@ -122,7 +122,7 @@ public sealed class ProcessWebhookHandlerTests
         var result = await handler.Handle(new ProcessWebhookCommand(payload, signature, $"request-{paymentStatus}", "payment-refund-1"), CancellationToken.None);
 
         Assert.Equal(ProcessWebhookOutcome.Processed, result.Outcome);
-        Assert.Equal(new PaymentPlanUpdate(hogarId, HouseholdPlan.Free, SubscriptionStatus.Cancelled, "payment-refund-1", null, null, transitionAt), repository.LastPlanUpdate);
+        Assert.Equal(new PaymentPlanUpdate(hogarId, HouseholdPlan.Free, SubscriptionStatus.Cancelled, "payment-refund-1", null, null, transitionAt, RequireMatchingPaymentIdOnCancel: true), repository.LastPlanUpdate);
         Assert.Contains($"event-{paymentStatus}", repository.ProcessedEventIds);
     }
 

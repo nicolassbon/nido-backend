@@ -25,4 +25,5 @@ public sealed record PaymentPlanUpdate(
     string? ProviderPaymentId,
     string? ProviderSubscriptionId,
     DateTime? SubscriptionEndsAt,
-    DateTime ProviderTransitionAt);
+    DateTime ProviderTransitionAt,
+    bool RequireMatchingPaymentIdOnCancel = false);

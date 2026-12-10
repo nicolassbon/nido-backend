@@ -8,13 +8,16 @@ public static class PaymentTransitionResolver
 
     public static PaymentPlanUpdate ResolvePlanUpdate(MercadoPagoPaymentDetails payment)
     {
-        var status = payment.Status.ToLowerInvariant() switch
+        var normalizedStatus = payment.Status.ToLowerInvariant();
+        var status = normalizedStatus switch
         {
             "approved" or "active" or "trialing" => SubscriptionStatus.Active,
             "cancelled" or "canceled" or "refunded" or "charged_back" => SubscriptionStatus.Cancelled,
             "past_due" => SubscriptionStatus.PastDue,
             _ => SubscriptionStatus.Pending
         };
+
+        var requireMatchingPaymentIdOnCancel = normalizedStatus is "refunded" or "charged_back";
 
         var plan = status == SubscriptionStatus.Active
             ? HouseholdPlan.Premium
@@ -33,7 +36,8 @@ public static class PaymentTransitionResolver
             payment.ProviderPaymentId,
             payment.ProviderSubscriptionId,
             subscriptionEndsAt,
-            payment.ProviderTransitionAt!.Value);
+            payment.ProviderTransitionAt!.Value,
+            requireMatchingPaymentIdOnCancel);
     }
 
     public static bool IsInvalidPaymentMetadataException(InvalidOperationException ex)

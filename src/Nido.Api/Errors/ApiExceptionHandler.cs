@@ -123,6 +123,7 @@ public sealed class ApiExceptionHandler : IExceptionHandler
         ImageStorageConfigurationException => (StatusCodes.Status500InternalServerError, "Configuration error"),
 
         // Payment plan exceptions
+        InvalidPaymentIdException => (StatusCodes.Status400BadRequest, "Validation error"),
         PremiumRequiredException => (StatusCodes.Status403Forbidden, "Forbidden"),
         SubscriptionAlreadyActiveException => (StatusCodes.Status409Conflict, "Conflict"),
         PaymentNotFoundException => (StatusCodes.Status404NotFound, "Not found"),

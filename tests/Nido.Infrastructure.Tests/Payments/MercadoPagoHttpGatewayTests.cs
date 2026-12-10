@@ -292,6 +292,36 @@ public sealed class MercadoPagoHttpGatewayTests
         Assert.Equal(statusCode, exception.StatusCode);
     }
 
+    [Fact]
+    public async Task GetPaymentAsync_WithNumericIdInResponse_ReturnsCanonicalResponseId()
+    {
+        var hogarId = Guid.NewGuid();
+        var gateway = CreateGateway(new CapturingHttpMessageHandler(
+            HttpStatusCode.OK,
+            $"{{\"id\":123,\"external_reference\":\"{hogarId}\",\"status\":\"approved\",\"date_approved\":\"2026-07-10T12:00:00Z\",\"date_last_updated\":\"2026-07-10T12:05:00Z\"}}"),
+            new MercadoPagoOptions { AccessToken = "test-token" });
+
+        var payment = await gateway.GetPaymentAsync("123", CancellationToken.None);
+
+        Assert.Equal("123", payment.ProviderPaymentId);
+    }
+
+    [Theory]
+    [InlineData("987654321", "987654321")]
+    [InlineData("\"987654321\"", "987654321")]
+    public async Task GetPaymentAsync_WhenResponseIdDiffersFromRequest_ReturnsResponseId(string rawJsonId, string expectedId)
+    {
+        var hogarId = Guid.NewGuid();
+        var gateway = CreateGateway(new CapturingHttpMessageHandler(
+            HttpStatusCode.OK,
+            $"{{\"id\":{rawJsonId},\"external_reference\":\"{hogarId}\",\"status\":\"approved\",\"date_approved\":\"2026-07-10T12:00:00Z\",\"date_last_updated\":\"2026-07-10T12:05:00Z\"}}"),
+            new MercadoPagoOptions { AccessToken = "test-token" });
+
+        var payment = await gateway.GetPaymentAsync("123", CancellationToken.None);
+
+        Assert.Equal(expectedId, payment.ProviderPaymentId);
+    }
+
     private static MercadoPagoHttpGateway CreateGateway(CapturingHttpMessageHandler handler, MercadoPagoOptions options)
     {
         var client = new HttpClient(handler)
