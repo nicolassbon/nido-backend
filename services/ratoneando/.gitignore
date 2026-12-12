@@ -1,0 +1,10 @@
+/tmp
+
+.env
+.env.production
+
+.air.toml
+
+*.exe
+
+.vscode
