@@ -258,11 +258,13 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         var receta = lista!.Single(r => r.Id == recetaId);
         Assert.True(receta.TieneProductosPorVencer);
         Assert.Equal(fechaVencimiento.ToString("yyyy-MM-dd"), receta.FechaVencimientoMasProxima);
-        Assert.Equal(2, receta.DiasHastaVencimiento);
+        var hoyDespues = DateOnly.FromDateTime(DateTime.UtcNow);
+        Assert.NotNull(receta.DiasHastaVencimiento);
+        AssertDiasHastaVencimiento(fechaVencimiento, hoy, hoyDespues, receta.DiasHastaVencimiento.Value);
         var producto = Assert.Single(receta.ProductosPorVencer);
         Assert.Equal("Ricota", producto.Nombre);
         Assert.Equal(fechaVencimiento.ToString("yyyy-MM-dd"), producto.FechaVencimiento);
-        Assert.Equal(2, producto.DiasHastaVencimiento);
+        AssertDiasHastaVencimiento(fechaVencimiento, hoy, hoyDespues, producto.DiasHastaVencimiento);
     }
 
     [Fact]
@@ -326,9 +328,11 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var lista = await response.Content.ReadFromJsonAsync<List<RecetaBody>>();
+        var hoyDespues = DateOnly.FromDateTime(DateTime.UtcNow);
         var receta = lista!.Single(r => r.Id == recetaId);
         Assert.True(receta.TieneProductosPorVencer);
-        Assert.Equal(1, receta.DiasHastaVencimiento);
+        Assert.NotNull(receta.DiasHastaVencimiento);
+        AssertDiasHastaVencimiento(hoy.AddDays(1), hoy, hoyDespues, receta.DiasHastaVencimiento.Value);
     }
 
     [Fact]
@@ -400,7 +404,9 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         var receta = lista!.Single(r => r.Id == recetaId);
         Assert.True(receta.TieneProductosPorVencer);
         Assert.Equal(fechaMasProxima.ToString("yyyy-MM-dd"), receta.FechaVencimientoMasProxima);
-        Assert.Equal(1, receta.DiasHastaVencimiento);
+        var hoyDespues = DateOnly.FromDateTime(DateTime.UtcNow);
+        Assert.NotNull(receta.DiasHastaVencimiento);
+        AssertDiasHastaVencimiento(fechaMasProxima, hoy, hoyDespues, receta.DiasHastaVencimiento.Value);
         Assert.Equal(["Harina", "Leche"], receta.ProductosPorVencer.Select(producto => producto.Nombre).ToArray());
     }
 
