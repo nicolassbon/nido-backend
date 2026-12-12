@@ -9,7 +9,7 @@ Current free deployment of `nido-backend`: no paid plan and no credit card. The 
 | PostgreSQL | Neon Postgres | Free |
 | Uploaded images | Neon Object Storage (S3-compatible) | Free |
 
-Out of scope: Redis, `nido-comparator`, `nido-ia`, Caddy, and Telegram workers.
+Out of scope: Redis, `nido-comparator`, Caddy, and Telegram workers. Recipe AI runs directly inside `Nido.Api` via OpenAI.
 
 ## 1. Neon: Postgres and Object Storage
 
@@ -85,6 +85,18 @@ Sending invitation or password-reset emails in `Production` throws if `RESEND_AP
 | `RESEND_API_KEY` | `<resend-api-key>` | Resend API token |
 | `Email__FromAddress` | `<verified-sender@nidoapp.online>` | Optional; defaults to `onboarding@resend.dev` |
 | `Email__FromName` | `Nido` | Optional; defaults to `Nido` |
+
+### Recipe AI: OpenAI (optional at boot)
+
+`Nido.Api` boots normally when `OpenAI__ApiKey` is unset; AI endpoints return `503 AI_SERVICE_UNAVAILABLE` until a key is configured.
+
+| Variable | Value / Format | Notes |
+|---|---|---|
+| `OpenAI__ApiKey` | `<openai-api-key>` | Required for recipe AI endpoints; never logged |
+| `OpenAI__Model` | `gpt-4o-mini` | Optional; default text chat model |
+| `OpenAI__VisionModel` | `gpt-4o-mini` | Optional; default vision model |
+| `OpenAI__BaseUrl` | `https://api.openai.com/v1` | Optional; defaults to OpenAI API v1 |
+| `OpenAI__TimeoutSeconds` | `30` | Optional; HTTP timeout in seconds |
 
 Keep `Telegram__BotToken` empty/unset (Telegram is out of scope; populating it starts the Telegram background workers).
 

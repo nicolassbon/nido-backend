@@ -135,6 +135,7 @@ Move a contract to `Nido.Domain` only when it represents a core domain concept n
 - CORS origins come from `Cors:AllowedOrigins` (default local: `http://localhost:4200`).
 - Database connection comes from `ConnectionStrings__DefaultConnection` (legacy `ConnectionStrings__Nido` still supported as fallback).
 - Profile images CDN is injected via `ProfileImages__PublicBaseUrl` in production. For local development, `http://localhost:8080/uploads` is used by default.
+- Recipe AI runs inside `Nido.Api` using the shared OpenAI client configured via `OpenAI__ApiKey`, `OpenAI__Model` (default `gpt-4o-mini`), and `OpenAI__VisionModel` (default `gpt-4o-mini`). When `OpenAI__ApiKey` is not set, the app still boots and AI endpoints return `503` (`AI_SERVICE_UNAVAILABLE`).
 
 ## Local Development Setup
 

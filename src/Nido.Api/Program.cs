@@ -215,12 +215,6 @@ if (forwardedHeadersEnabled)
     });
 }
 
-builder.Services.AddHttpClient("NidoIa", client =>
-{
-    var baseUrl = builder.Configuration["Ia:BaseUrl"] ?? "http://localhost:5000";
-    client.BaseAddress = new Uri(baseUrl);
-});
-
 var app = builder.Build();
 
 var mercadoPagoOptions = app.Services.GetRequiredService<IOptions<MercadoPagoOptions>>().Value;

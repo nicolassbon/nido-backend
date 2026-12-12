@@ -23,6 +23,7 @@ using Nido.Application.CatalogoElectrodomesticos.UploadCatalogImage;
 using Nido.Application.Common.Assets;
 using Nido.Application.Common.Images;
 using Nido.Application.Common.Notifications;
+using Nido.Application.Common.OpenAi;
 using Nido.Application.Common.ProfileImages;
 using Nido.Application.Common.Security;
 using Nido.Application.Common.Storage;
@@ -61,6 +62,7 @@ using Nido.Application.Telegram.Menu;
 using Nido.Application.Telegram.Pairing;
 using Nido.Application.Telegram.Webhook;
 using Nido.Infrastructure.Notificaciones;
+using Nido.Infrastructure.OpenAi;
 using Nido.Application.Planificador;
 using Nido.Infrastructure.Planificador;
 using Nido.Infrastructure.Telegram.Idempotency;
@@ -163,6 +165,23 @@ public static class DependencyInjection
         //google document ai
         services.AddOptions<GoogleDocumentAiOptions>()
     .Bind(configuration.GetSection(GoogleDocumentAiOptions.SectionName));
+        services.AddOptions<OpenAiOptions>()
+            .Bind(configuration.GetSection(OpenAiOptions.SectionName));
+        services.AddHttpClient<IOpenAiChatClient, OpenAiChatClient>((sp, client) =>
+        {
+            var opts = sp.GetRequiredService<IOptions<OpenAiOptions>>().Value;
+            var baseUrl = string.IsNullOrWhiteSpace(opts.BaseUrl)
+                ? OpenAiOptions.DefaultBaseUrl
+                : opts.BaseUrl.Trim();
+            if (!baseUrl.EndsWith('/'))
+            {
+                baseUrl += "/";
+            }
+
+            client.BaseAddress = new Uri(baseUrl);
+            client.Timeout = TimeSpan.FromSeconds(
+                opts.TimeoutSeconds > 0 ? opts.TimeoutSeconds : OpenAiOptions.DefaultTimeoutSeconds);
+        });
         services.AddScoped<IFinanzasRepository, FinanzasRepository>();
         services.AddScoped<ITareaRepository, TareaRepository>();
         services.AddScoped<IGamificationRepository, GamificationRepository>();

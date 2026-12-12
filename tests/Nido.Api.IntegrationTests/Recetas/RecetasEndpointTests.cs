@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Nido.Api.IntegrationTests.Auth;
+using Nido.Application.Common.OpenAi;
 using Nido.Infrastructure.Persistence;
 using Nido.Infrastructure.Persistence.Entities;
 using Nido.Tests.Shared;
@@ -160,13 +161,8 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
     [Fact]
     public async Task AsistentePorIa_CuandoHogarEsFree_Returns403YNoInvocaClienteIa()
     {
-        StubHttpClientFactory? iaClientFactory = null;
-        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IHttpClientFactory>();
-            iaClientFactory = new StubHttpClientFactory(_ => throw new InvalidOperationException("IA client should not be used for free households."));
-            services.AddSingleton<IHttpClientFactory>(iaClientFactory);
-        }));
+        var openAi = new StubOpenAiChatClient(_ => throw new InvalidOperationException("IA client should not be used for free households."));
+        using var factory = WithOpenAiClient(openAi);
         using var client = factory.CreateClient();
         await AuthenticateAsync(client);
 
@@ -176,14 +172,14 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         var body = await response.Content.ReadFromJsonAsync<ProblemDetailsBody>();
         Assert.NotNull(body);
         Assert.Equal("PLAN_UPGRADE_REQUIRED", body!.Title);
-        Assert.NotNull(iaClientFactory);
-        Assert.DoesNotContain(iaClientFactory!.RequestedUris, uri => uri.Contains("/api/ia/", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(0, openAi.CallCount);
     }
 
     [Fact]
     public async Task AsistentePorIa_CuandoHogarEsPremium_ReturnsAssistantResponse()
     {
-        using var factory = WithIaClient(_ => JsonResponse("""{"respuesta":"Podés cocinar una tortilla rápida."}"""));
+        var openAi = new StubOpenAiChatClient(_ => "Podés cocinar una tortilla rápida.");
+        using var factory = WithOpenAiClient(openAi);
         using var client = factory.CreateClient();
         var auth = await AuthenticateAsync(client);
         await MakePremiumAsync(factory, auth.HogarId);
@@ -194,18 +190,33 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         var body = await response.Content.ReadFromJsonAsync<AsistenteIaBody>();
         Assert.NotNull(body);
         Assert.Equal("Podés cocinar una tortilla rápida.", body!.Respuesta);
+        Assert.Equal(1, openAi.CallCount);
+    }
+
+    [Fact]
+    public async Task AsistentePorIa_CuandoApiKeyNoConfigurada_Returns503ProblemDetails()
+    {
+        using var factory = _factory.WithConfiguration(new Dictionary<string, string?>
+        {
+            ["OpenAI:ApiKey"] = ""
+        });
+        using var client = factory.CreateClient();
+        var auth = await AuthenticateAsync(client);
+        await MakePremiumAsync(factory, auth.HogarId);
+
+        var response = await client.PostAsJsonAsync("/api/recetas/ia/asistente", new { pregunta = "¿Qué puedo cocinar?" });
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<ProblemDetailsBody>();
+        Assert.NotNull(body);
+        Assert.Equal("AI_SERVICE_UNAVAILABLE", body!.Title);
     }
 
     [Fact]
     public async Task RecomendarPorIa_CuandoHogarEsFree_Returns403YNoInvocaClienteIa()
     {
-        StubHttpClientFactory? iaClientFactory = null;
-        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IHttpClientFactory>();
-            iaClientFactory = new StubHttpClientFactory(_ => throw new InvalidOperationException("IA client should not be used for free households."));
-            services.AddSingleton<IHttpClientFactory>(iaClientFactory);
-        }));
+        var openAi = new StubOpenAiChatClient(_ => throw new InvalidOperationException("IA client should not be used for free households."));
+        using var factory = WithOpenAiClient(openAi);
         using var client = factory.CreateClient();
         await AuthenticateAsync(client);
 
@@ -215,20 +226,20 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         var body = await response.Content.ReadFromJsonAsync<ProblemDetailsBody>();
         Assert.NotNull(body);
         Assert.Equal("PLAN_UPGRADE_REQUIRED", body!.Title);
-        Assert.NotNull(iaClientFactory);
-        Assert.DoesNotContain(iaClientFactory!.RequestedUris, uri => uri.Contains("/api/ia/", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(0, openAi.CallCount);
     }
 
     [Fact]
     public async Task RecomendarPorIa_CuandoHogarEsPremium_ReturnsMatchedRecipes()
     {
-        using var factory = WithIaClient(_ => JsonResponse("""{"recetas":[{"nombre":"Tarta de ricota"}]}"""));
+        var openAi = new StubOpenAiChatClient(_ => """{"recetas":[{"nombre":"Tarta de ricota"}]}""");
+        using var factory = WithOpenAiClient(openAi);
         using var client = factory.CreateClient();
         var auth = await AuthenticateAsync(client);
         await MakePremiumAsync(factory, auth.HogarId);
         var recetaId = await SeedRecetaAsync(factory, "Tarta de ricota");
 
-        var response = await client.GetAsync("/api/recetas/ia/recomendar?busqueda=ricota");
+        var response = await client.GetAsync("/api/recetas/ia/recomendar?busqueda=algo%20con%20ricota");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<List<RecetaBody>>();
@@ -236,6 +247,27 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         var receta = Assert.Single(body!);
         Assert.Equal(recetaId, receta.Id);
         Assert.Equal("Tarta de ricota", receta.Nombre);
+        Assert.Equal(1, openAi.CallCount);
+    }
+
+    [Fact]
+    public async Task RecomendarPorIa_CuandoApiKeyNoConfigurada_Returns503ProblemDetails()
+    {
+        using var factory = _factory.WithConfiguration(new Dictionary<string, string?>
+        {
+            ["OpenAI:ApiKey"] = ""
+        });
+        using var client = factory.CreateClient();
+        var auth = await AuthenticateAsync(client);
+        await MakePremiumAsync(factory, auth.HogarId);
+        await SeedRecetaAsync(factory, "Pollo al horno");
+
+        var response = await client.GetAsync("/api/recetas/ia/recomendar?busqueda=algo%20con%20pollo&objetivo=alta-proteina");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<ProblemDetailsBody>();
+        Assert.NotNull(body);
+        Assert.Equal("AI_SERVICE_UNAVAILABLE", body!.Title);
     }
 
     [Fact]
@@ -2371,7 +2403,8 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
     [Fact]
     public async Task RecomendarPorIa_SigueDevolviendoPasosDescripcionYCantidades()
     {
-        using var factory = WithIaClient(_ => JsonResponse("""{"recetas":[{"nombre":"Flan por IA"}]}"""));
+        var openAi = new StubOpenAiChatClient(_ => """{"recetas":[{"nombre":"Flan por IA"}]}""");
+        using var factory = WithOpenAiClient(openAi);
         using var client = factory.CreateClient();
         var auth = await AuthenticateAsync(client);
         await MakePremiumAsync(factory, auth.HogarId);
@@ -2382,18 +2415,12 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         AssertRecetaCompletaConservaDetalle(FindById(lista, seed.RecetaId), seed);
     }
 
-    private static WebApplicationFactory<Program> WithIaClient(Func<HttpRequestMessage, HttpResponseMessage> responseFactory) =>
+    private static WebApplicationFactory<Program> WithOpenAiClient(IOpenAiChatClient openAiClient) =>
         new NidoTestWebAppFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            services.RemoveAll<IHttpClientFactory>();
-            services.AddSingleton<IHttpClientFactory>(new StubHttpClientFactory(responseFactory));
+            services.RemoveAll<IOpenAiChatClient>();
+            services.AddSingleton(openAiClient);
         }));
-
-    private static HttpResponseMessage JsonResponse(string json) =>
-        new(HttpStatusCode.OK)
-        {
-            Content = new StringContent(json, Encoding.UTF8, "application/json")
-        };
 
     private sealed record RegisterBody(Guid UsuarioId, Guid HogarId, string AccessToken);
     private sealed record AsistenteIaBody(string Respuesta);
@@ -2427,42 +2454,21 @@ public sealed class RecetasEndpointTests : IClassFixture<NidoTestWebAppFactory>
         List<string> Alergenos);
     private sealed record CocinarBody(Guid RecetaId, int VecesCocinada);
 
-    private sealed class StubHttpClientFactory : IHttpClientFactory
+    private sealed class StubOpenAiChatClient : IOpenAiChatClient
     {
-        private readonly Func<HttpRequestMessage, HttpResponseMessage> _responseFactory;
+        private readonly Func<OpenAiChatRequest, string> _responder;
 
-        public StubHttpClientFactory(Func<HttpRequestMessage, HttpResponseMessage> responseFactory)
+        public StubOpenAiChatClient(Func<OpenAiChatRequest, string> responder)
         {
-            _responseFactory = responseFactory;
+            _responder = responder;
         }
 
-        public int CreateClientCalls { get; private set; }
-        public List<string> RequestedUris { get; } = [];
+        public int CallCount { get; private set; }
 
-        public HttpClient CreateClient(string name)
+        public Task<string> CompleteChatAsync(OpenAiChatRequest request, CancellationToken ct)
         {
-            CreateClientCalls++;
-            return new HttpClient(new StubHttpMessageHandler(request =>
-            {
-                RequestedUris.Add(request.RequestUri?.ToString() ?? string.Empty);
-                return _responseFactory(request);
-            }))
-            {
-                BaseAddress = new Uri("http://localhost/")
-            };
+            CallCount++;
+            return Task.FromResult(_responder(request));
         }
-    }
-
-    private sealed class StubHttpMessageHandler : HttpMessageHandler
-    {
-        private readonly Func<HttpRequestMessage, HttpResponseMessage> _responseFactory;
-
-        public StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responseFactory)
-        {
-            _responseFactory = responseFactory;
-        }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(_responseFactory(request));
     }
 }

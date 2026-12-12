@@ -21,6 +21,8 @@ public static class DependencyInjection
         services.AddScoped<DeleteNotaRecetaHandler>();
         services.AddScoped<GetNotasByRecetaHandler>();
         services.AddScoped<UploadRecipeImageHandler>();
+        services.AddScoped<AsistenteRecetasHandler>();
+        services.AddScoped<RecomendarRecetasHandler>();
         return services;
     }
 }

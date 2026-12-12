@@ -4,6 +4,7 @@ using Nido.Application.Alacena.Exceptions;
 using Nido.Application.Auth.Exceptions;
 using Nido.Application.CatalogoElectrodomesticos.UploadCatalogImage;
 using Nido.Application.Common.Images;
+using Nido.Application.Common.OpenAi;
 using Nido.Application.Electrodomesticos.Exceptions;
 using Nido.Application.Electrodomesticos.UploadElectrodomesticoImage;
 using Nido.Application.Hogares.Exceptions;
@@ -112,6 +113,10 @@ public sealed class ApiExceptionHandler : IExceptionHandler
         // Productos exceptions
         MissingProductFieldException => (StatusCodes.Status400BadRequest, "Validation error"),
         ComparatorUnavailableException => (StatusCodes.Status503ServiceUnavailable, "Service unavailable"),
+
+        // OpenAI / AI exceptions
+        OpenAiUnavailableException => (StatusCodes.Status503ServiceUnavailable, "Service unavailable"),
+        OpenAiInvalidResponseException => (StatusCodes.Status502BadGateway, "AI response error"),
         ProductImageTargetNotFoundException => (StatusCodes.Status404NotFound, "Not found"),
         ElectrodomesticoImageTargetNotFoundException => (StatusCodes.Status404NotFound, "Not found"),
         CatalogImageTargetNotFoundException => (StatusCodes.Status404NotFound, "Not found"),
