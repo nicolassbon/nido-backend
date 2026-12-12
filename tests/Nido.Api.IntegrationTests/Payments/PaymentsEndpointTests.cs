@@ -1419,6 +1419,7 @@ public sealed class PaymentsEndpointTests : IClassFixture<NidoTestWebAppFactory>
     [InlineData("charged_back", null, "premium")]
     [InlineData("refunded", "111", "premium")]
     [InlineData("charged_back", "111", "premium")]
+    [InlineData("refunded", "222", "free")]
     [InlineData("charged_back", "222", "free")]
     [InlineData("cancelled", null, "free")]
     [InlineData("cancelled", "111", "premium")]

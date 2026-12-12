@@ -55,7 +55,8 @@ public sealed class ConfirmPaymentHandlerTests
         var gateway = new FakeMercadoPagoGateway(new MercadoPagoPaymentDetails("100003", hogarId, "pending", null, null, transitionAt));
         var repository = new FakePaymentRepository();
         var entitlementService = new FakeEntitlementService(new HouseholdEntitlement(HouseholdPlan.Free, SubscriptionStatus.None, null));
-        var handler = new ConfirmPaymentHandler(gateway, repository, entitlementService);
+        var logger = new RecordingLogger<ConfirmPaymentHandler>();
+        var handler = new ConfirmPaymentHandler(gateway, repository, entitlementService, logger);
 
         var result = await handler.Handle(new ConfirmPaymentCommand(hogarId, "100003"), CancellationToken.None);
 
@@ -63,6 +64,7 @@ public sealed class ConfirmPaymentHandlerTests
         Assert.Equal("free", result.SubscriptionStatus);
         Assert.Equal("pending", result.PaymentStatus);
         Assert.Equal(SubscriptionStatus.Pending, repository.LastAppliedUpdate!.SubscriptionStatus);
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Information);
     }
 
     [Theory]
@@ -318,10 +320,12 @@ public sealed class ConfirmPaymentHandlerTests
 
         public bool Applies { get; set; } = true;
 
+        // Mirrors PaymentRepository: only Active and Cancelled write the household row.
         public Task<bool> ApplyPaymentPlanUpdateAsync(PaymentPlanUpdate planUpdate, CancellationToken ct)
         {
             LastAppliedUpdate = planUpdate;
-            return Task.FromResult(Applies);
+            var writes = planUpdate.SubscriptionStatus is SubscriptionStatus.Active or SubscriptionStatus.Cancelled;
+            return Task.FromResult(Applies && writes);
         }
     }
 
