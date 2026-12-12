@@ -123,16 +123,32 @@ public sealed class RecetasIaHandlersTests
     }
 
     [Fact]
-    public async Task Recomendar_UnknownRecipeNameFromOpenAi_ThrowsOpenAiInvalidResponseException()
+    public async Task Recomendar_ImperfectNamesFromOpenAi_DropsUnknownAndMatchesCaseAndAccentVariants()
+    {
+        var openAi = new FakeOpenAiChatClient(_ =>
+            """{"recetas":[{"nombre":"Receta Inventada"},{"nombre":"pollo al horno "},{"nombre":"Guiso de Lentejas"}]}""");
+        var repo = new FakeRecetaRepository([CreateReceta("Pollo al horno"), CreateReceta("Guiso de lentejas"), CreateReceta("Tarta de verdura")]);
+        var handler = new RecomendarRecetasHandler(repo, openAi);
+
+        var result = await handler.Handle(
+            new RecomendarRecetasQuery(Guid.NewGuid(), Guid.NewGuid(), "cena saludable rapida", null),
+            CancellationToken.None);
+
+        Assert.Equal(["Guiso de lentejas", "Pollo al horno"], result.Select(r => r.Nombre).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task Recomendar_OnlyUnknownNamesFromOpenAi_ReturnsEmpty()
     {
         var openAi = new FakeOpenAiChatClient(_ => """{"recetas":[{"nombre":"Receta Inventada"}]}""");
         var repo = new FakeRecetaRepository([CreateReceta("Pollo al horno")]);
         var handler = new RecomendarRecetasHandler(repo, openAi);
 
-        await Assert.ThrowsAsync<OpenAiInvalidResponseException>(() =>
-            handler.Handle(
-                new RecomendarRecetasQuery(Guid.NewGuid(), Guid.NewGuid(), "cena saludable rapida", null),
-                CancellationToken.None));
+        var result = await handler.Handle(
+            new RecomendarRecetasQuery(Guid.NewGuid(), Guid.NewGuid(), "cena saludable rapida", null),
+            CancellationToken.None);
+
+        Assert.Empty(result);
     }
 
     [Fact]

@@ -116,7 +116,7 @@ public sealed class RecomendarRecetasHandler
                 JsonMode: true),
             ct);
 
-        var nombresSugeridos = NormalizeRecommendations(respuestaRaw, nombresEnBd);
+        var nombresSugeridos = NormalizeRecommendations(respuestaRaw);
         if (nombresSugeridos.Count == 0)
         {
             return [];
@@ -134,7 +134,8 @@ public sealed class RecomendarRecetasHandler
             .ToList();
     }
 
-    public static IReadOnlyList<string> NormalizeRecommendations(string raw, IEnumerable<string> allowedNames)
+    // Names the model invents or alters are matched (or dropped) by the normalized filter in Handle, never fatal.
+    public static IReadOnlyList<string> NormalizeRecommendations(string raw)
     {
         JsonDocument doc;
         try
@@ -166,7 +167,6 @@ public sealed class RecomendarRecetasHandler
                 throw new OpenAiInvalidResponseException("La IA devolvió una recomendación inválida.");
             }
 
-            var allowed = allowedNames.ToHashSet(StringComparer.Ordinal);
             var normalized = new List<string>();
 
             foreach (var recommendation in recommendationsElement.EnumerateArray())
@@ -187,12 +187,10 @@ public sealed class RecomendarRecetasHandler
                     throw new OpenAiInvalidResponseException("La IA devolvió una recomendación inválida.");
                 }
 
-                if (string.IsNullOrWhiteSpace(name) || !allowed.Contains(name))
+                if (!string.IsNullOrWhiteSpace(name))
                 {
-                    throw new OpenAiInvalidResponseException("La IA devolvió una recomendación inválida.");
+                    normalized.Add(name.Trim());
                 }
-
-                normalized.Add(name);
             }
 
             return normalized;
